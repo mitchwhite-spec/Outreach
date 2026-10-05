@@ -1,0 +1,4 @@
+node_modules/
+.zoominfo-profile/
+search-url.txt
+*.csv
