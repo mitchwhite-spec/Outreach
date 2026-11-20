@@ -27,3 +27,7 @@ If the script can't find a button (ZoomInfo changes its UI), it says so. You can
 Exports use ZoomInfo export credits.
 
 Without Google Chrome installed, run `npx playwright install chromium` and pass `--browser chromium`.
+
+## SDR Command Center
+
+A team dashboard for SDR pace, activity math, Power Hour, sequences and campaign strategy, live on Salesforce. See [sdr-command-center/README.md](sdr-command-center/README.md), and [sdr-command-center/OPS-BI-REQUESTS.md](sdr-command-center/OPS-BI-REQUESTS.md) for the data feeds still needed.

@@ -1,0 +1,1346 @@
+<title>SDR Command Center</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a navy control-room masthead with tabbed views below; every view opens with summary tiles, then a dense working table. */
+:root {
+  --bg: #F5F7FA;
+  --surface: #FFFFFF;
+  --surface-2: #EEF2F7;
+  --ink: #091B2C;
+  --ink-2: #4A5564;
+  --ink-3: #6B7685;
+  --line: #E2E6EC;
+  --accent: #0065B3;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #E3F0FA;
+  --cyan: #3CC5F0;
+  --band: #091B2C;
+  --band-2: #0F2942;
+  --band-ink: #FFFFFF;
+  --band-ink-2: #A9C1D8;
+  --good: #1F7A4D;
+  --good-soft: #E1F4EA;
+  --warn: #8A5A00;
+  --warn-soft: #FBF0D9;
+  --crit: #B8323A;
+  --crit-soft: #FBE4E5;
+  --info: #0065B3;
+  --info-soft: #E3F0FA;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --r-sm: 4px; --r-md: 8px; --r-lg: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #07131F; --surface: #0D2033; --surface-2: #12293F; --ink: #E8EEF5; --ink-2: #AAB8C7; --ink-3: #8293A5;
+    --line: #1F3852; --accent: #4AA8E8; --accent-ink: #04101C; --accent-soft: #123552; --cyan: #3CC5F0;
+    --band: #04101C; --band-2: #0B1E31; --band-ink: #FFFFFF; --band-ink-2: #8FA9C2;
+    --good: #5BD497; --good-soft: #0F3324; --warn: #E8B85A; --warn-soft: #3A2C0E; --crit: #F57A7F; --crit-soft: #3D1619;
+    --info: #4AA8E8; --info-soft: #123552; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #07131F; --surface: #0D2033; --surface-2: #12293F; --ink: #E8EEF5; --ink-2: #AAB8C7; --ink-3: #8293A5;
+  --line: #1F3852; --accent: #4AA8E8; --accent-ink: #04101C; --accent-soft: #123552; --cyan: #3CC5F0;
+  --band: #04101C; --band-2: #0B1E31; --band-ink: #FFFFFF; --band-ink-2: #8FA9C2;
+  --good: #5BD497; --good-soft: #0F3324; --warn: #E8B85A; --warn-soft: #3A2C0E; --crit: #F57A7F; --crit-soft: #3D1619;
+  --info: #4AA8E8; --info-soft: #123552; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 14px; line-height: 1.45; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--band); }
+.gut { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.inner { max-width: 1320px; margin: 0 auto; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3 { text-wrap: balance; margin: 0; }
+.mono { font-family: var(--font-mono); }
+.num, .tnum { font-variant-numeric: tabular-nums; }
+
+/* Masthead */
+.mast { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--band); color: var(--band-ink); }
+.mast-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding-block: 12px; }
+.brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.brand-mark { font-weight: 700; letter-spacing: -0.01em; font-size: 17px; }
+.brand-mark span { color: var(--cyan); }
+.brand-sub { color: var(--band-ink-2); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; }
+.mast-ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-left: auto; }
+.mast select, .mast .btn-band { background: var(--band-2); color: var(--band-ink); border: 1px solid #2A4A6A; border-radius: var(--r-md); padding: 6px 10px; font-size: 13px; }
+.mast .btn-band { cursor: pointer; }
+.mast .btn-band:hover { border-color: var(--cyan); }
+.sf-state { font-size: 12px; color: var(--band-ink-2); display: inline-flex; gap: 6px; align-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--band-ink-2); display: inline-block; flex: none; }
+.dot.ok { background: #3DB67A; } .dot.busy { background: var(--cyan); animation: pulse 1.2s infinite; } .dot.err { background: #E5484D; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; } }
+.tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: none; padding: 10px 14px; color: var(--band-ink-2); text-decoration: none; font-weight: 500; font-size: 13.5px; border-bottom: 3px solid transparent; white-space: nowrap; }
+.tab:hover { color: var(--band-ink); }
+.tab[aria-current="page"] { color: var(--band-ink); border-bottom-color: var(--cyan); }
+.tab .cnt { font-size: 11px; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--band-2); color: var(--band-ink); }
+
+/* Page */
+main { padding-block: 24px 64px; }
+.view { display: flex; flex-direction: column; gap: 20px; }
+.view-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 16px; justify-content: space-between; }
+.view-head h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.015em; }
+.eyebrow { font-size: 11.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+.sub { color: var(--ink-2); max-width: 72ch; }
+.muted { color: var(--ink-3); }
+.small { font-size: 12.5px; }
+h2 { font-size: 16px; font-weight: 600; }
+.section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.section-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 20px; }
+.grid-2 > * { min-width: 0; }
+
+/* Tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.tile { background: var(--surface); padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tile-label { font-size: 12px; color: var(--ink-3); font-weight: 500; }
+.tile-val { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.tile-val small { font-size: 14px; color: var(--ink-3); font-weight: 500; letter-spacing: 0; }
+.tile-foot { font-size: 12px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* Panels */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+/* Pills & chips */
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; background: var(--surface-2); color: var(--ink-2); }
+.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.good { background: var(--good-soft); color: var(--good); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.crit { background: var(--crit-soft); color: var(--crit); }
+.pill.info { background: var(--info-soft); color: var(--info); }
+.pill.plain::before { display: none; }
+.src { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 2px 7px; border-radius: var(--r-sm); border: 1px solid var(--line); color: var(--ink-3); white-space: nowrap; }
+.src.live { color: var(--good); border-color: currentColor; }
+.src.import { color: var(--info); border-color: currentColor; }
+.src.missing { color: var(--crit); border-color: currentColor; border-style: dashed; }
+.src.manual { color: var(--warn); border-color: currentColor; }
+.nba { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 3px 9px; border-radius: var(--r-sm); white-space: nowrap; border: 1px solid var(--line); }
+.nba.call { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.nba.video { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.nba.wait { color: var(--ink-3); }
+.nba.fix { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.nba.reengage { background: var(--crit-soft); color: var(--crit); border-color: transparent; }
+
+/* Buttons & fields */
+.btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 7px 12px; border-radius: var(--r-md); cursor: pointer; font-weight: 500; font-size: 13px; text-decoration: none; white-space: nowrap; }
+.btn:hover { border-color: var(--ink-3); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.sm { padding: 4px 9px; font-size: 12px; }
+.btn.link { border: 0; background: none; color: var(--accent); padding: 0; }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field label, .lbl { font-size: 12px; color: var(--ink-3); font-weight: 500; }
+.inp, select.inp, textarea.inp { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 7px 10px; min-width: 0; width: 100%; }
+textarea.inp { resize: vertical; min-height: 84px; line-height: 1.45; }
+.inp.n { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; color: var(--ink-2); text-align: left; }
+.chip-btn:hover { border-color: var(--accent); color: var(--ink); }
+.chip-btn[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+
+/* Tables */
+.tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; }
+.tbl th { text-align: left; font-weight: 600; font-size: 11.5px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--surface); position: sticky; top: 0; }
+.tbl th.num, .tbl td.num { text-align: right; }
+.tbl td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.tbl tbody tr:last-child td { border-bottom: 0; }
+.tbl tbody tr:hover td { background: var(--surface-2); }
+.th-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+.cell-main { font-weight: 600; color: var(--ink); }
+.cell-sub { font-size: 12px; color: var(--ink-3); }
+.wrap-text { white-space: normal; min-width: 180px; max-width: 340px; }
+
+/* Bars */
+.pbar { position: relative; height: 8px; background: var(--surface-2); border-radius: 999px; min-width: 120px; }
+.pbar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--accent); }
+.pbar-fill.good { background: var(--good); } .pbar-fill.warn { background: var(--warn); } .pbar-fill.crit { background: var(--crit); }
+.pbar-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); border-radius: 1px; }
+.score { display: flex; align-items: center; gap: 8px; }
+.score-bar { width: 44px; height: 6px; background: var(--surface-2); border-radius: 999px; overflow: hidden; flex: none; }
+.score-bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.spark { display: block; overflow: visible; }
+
+/* States */
+.empty { border: 1px dashed var(--line); border-radius: var(--r-lg); padding: 20px; color: var(--ink-2); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; background: var(--surface); }
+.empty strong { color: var(--ink); }
+.banner { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 14px; border-radius: var(--r-md); background: var(--info-soft); color: var(--ink); font-size: 13px; }
+.banner.warn { background: var(--warn-soft); }
+.banner.crit { background: var(--crit-soft); }
+.status-line { font-size: 12px; color: var(--ink-3); display: inline-flex; gap: 6px; align-items: center; }
+
+/* Chat */
+.chat { display: flex; flex-direction: column; gap: 12px; }
+.msg { max-width: 860px; padding: 12px 14px; border-radius: var(--r-lg); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.msg.user { align-self: flex-end; background: var(--accent); color: var(--accent-ink); }
+.msg.bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); }
+.msg .tools { font-size: 12px; color: var(--ink-3); margin-top: 6px; white-space: normal; }
+.composer { display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea { flex: 1; min-height: 48px; }
+
+/* Templates */
+.variant { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.variant pre { margin: 0; white-space: pre-wrap; font-family: var(--font-sans); line-height: 1.55; overflow-wrap: anywhere; }
+
+/* Sources */
+.src-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; }
+.src-card h3 { font-size: 14.5px; font-weight: 600; }
+.src-card .meta { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px 20px; font-size: 13px; color: var(--ink-2); }
+.src-card .meta b { display: block; color: var(--ink-3); font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; margin-bottom: 2px; }
+.src-card code, code { font-family: var(--font-mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.tip { position: fixed; pointer-events: none; z-index: 50; background: var(--ink); color: var(--surface); font-size: 12px; padding: 6px 9px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, calc(-100% - 10px)); }
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 9px 14px; border-radius: var(--r-md); font-size: 13px; z-index: 60; }
+.mix { display: flex; height: 10px; border-radius: 999px; overflow: hidden; gap: 2px; background: var(--surface); }
+.mix i { display: block; height: 100%; }
+@media (max-width: 560px) {
+  .view-head h1 { font-size: 20px; }
+  .tile-val { font-size: 22px; }
+  .composer { flex-direction: column; align-items: stretch; }
+}
+</style>
+
+<header class="mast">
+  <div class="gut"><div class="inner">
+    <div class="mast-row">
+      <div class="brand"><div class="brand-mark">digicert<span>·</span>SDR</div><div class="brand-sub">Command Center</div></div>
+      <div class="mast-ctl">
+        <select id="period" aria-label="Period">
+          <option value="week">This week</option>
+          <option value="month" selected>This month</option>
+          <option value="quarter">This quarter</option>
+        </select>
+        <select id="repFilter" aria-label="Rep"><option value="">Whole team</option></select>
+        <span class="sf-state" id="sfState"><i class="dot"></i><span>Salesforce: not loaded</span></span>
+        <button class="btn-band" id="refreshBtn" type="button">Load Salesforce data</button>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="Views"></nav>
+  </div></div>
+</header>
+
+<main class="gut"><div class="inner" id="app"></div></main>
+<div class="tip" id="tip" hidden></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+"use strict";
+/* ============================== constants ============================== */
+const SF = "Salesforce MCP";
+const SF_Q = "query_space_01f1d490a74b1beb97a053fe8249ca6b";
+const SF_P = "poll_response_01f1d490a74b1beb97a053fe8249ca6b";
+const DAY = 86400000;
+const VIEWS = [
+  ["pace", "Pace"], ["reps", "Reps"], ["power-hour", "Power Hour"], ["at-risk", "At-Risk"],
+  ["sequences", "Sequences"], ["strategy", "Strategy"], ["ask", "Ask Claude"], ["follow-ups", "Follow-ups"],
+  ["goals", "Goals"], ["sources", "Data sources"]
+];
+const DEFAULT_SETTINGS = {
+  fyStartMonth: 1, atRiskDays: 14, stalledDays: 7, channelMix: 0.55,
+  defaultMonthlyMeetingGoal: 12, defaultWeeklyDialGoal: 250, defaultWeeklyEmailGoal: 300,
+  teamMonthlyMeetingTarget: 0,
+  bench: { connectRate: 0.07, connectToMeeting: 0.15, replyRate: 0.03, replyToMeeting: 0.3 }
+};
+const MOTIONS = ["Inbound", "Outbound", "Event", "Cross-sell", "Win-back", "Partner"];
+const CADENCES = ["Always-on", "Monthly", "Quarterly", "Event-driven"];
+const PLAY_STATUS = ["Staple", "Pilot", "Paused", "Retire"];
+const PRODUCTS = ["Trust Lifecycle Manager", "CertCentral / TLS", "Software Trust Manager", "Device Trust Manager", "Document Trust Manager", "DigiCert ONE platform", "UltraDNS", "Post-quantum readiness", "Private CA / PKI"];
+
+/* ============================== state ============================== */
+const S = {
+  mcp: null, db: null, sample: null, user: null, downloads: null, perms: null,
+  settings: structuredClone(DEFAULT_SETTINGS),
+  repDocs: {}, activity: [], seqStats: [], signals: [], strategy: [], sources: {},
+  sf: {}, sfStatus: {}, dbReady: false,
+  period: "month", rep: "", view: "pace",
+  chat: [], chatBusy: false, fu: { out: null, busy: false }, proposals: null
+};
+const sortState = {};
+
+/* ============================== utils ============================== */
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
+    else if (k === "style") n.style.cssText = v;
+    else if (k === "value") n.value = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat(Infinity)) { if (c == null || c === false) continue; n.append(c instanceof Node ? c : String(c)); }
+  return n;
+}
+const NS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs, ...kids) { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs || {})) if (v != null) n.setAttribute(k, v); kids.forEach(c => c && n.append(c)); return n; }
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const num = (v) => { if (v == null || v === "") return null; const n = Number(String(v).replace(/[$,%\s]/g, "")); return Number.isFinite(n) ? n : null; };
+const sum = (a, f = (x) => x) => a.reduce((s, x) => s + (f(x) || 0), 0);
+const slug = (s) => String(s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) || "x";
+const normCo = (s) => String(s || "").toLowerCase().replace(/[.,'"()&]/g, " ").replace(/\b(inc|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|nv|pty|group|holdings)\b/g, " ").replace(/\s+/g, " ").trim();
+const fmtN = (v, d = 0) => v == null || !Number.isFinite(v) ? "—" : v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+const fmtPct = (v, d = 0) => v == null || !Number.isFinite(v) ? "—" : (v * 100).toFixed(d) + "%";
+const fmtUsd = (v) => { if (v == null || !Number.isFinite(v) || v === 0) return "—"; const a = Math.abs(v); return "$" + (a >= 1e6 ? (v / 1e6).toFixed(1) + "M" : a >= 1e3 ? Math.round(v / 1e3) + "K" : Math.round(v)); };
+function today0() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+function iso(d) { const z = new Date(d); return z.getFullYear() + "-" + String(z.getMonth() + 1).padStart(2, "0") + "-" + String(z.getDate()).padStart(2, "0"); }
+function addDays(d, n) { const z = new Date(d); z.setDate(z.getDate() + n); return z; }
+function parseDay(v) { if (!v) return null; const s = String(v).slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) { const t = Date.parse(v); return Number.isFinite(t) ? iso(new Date(t)) : null; } return s; }
+function dayDate(s) { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); }
+function daysAgo(v) { const s = parseDay(v); if (!s) return null; return Math.round((today0() - dayDate(s)) / DAY); }
+function weekStart(d) { const z = new Date(d); z.setHours(0, 0, 0, 0); const wd = (z.getDay() + 6) % 7; z.setDate(z.getDate() - wd); return z; }
+function isBiz(d) { const w = d.getDay(); return w !== 0 && w !== 6; }
+function bizDays(a, b) { let n = 0; for (let d = new Date(a); d <= b; d = addDays(d, 1)) if (isBiz(d)) n++; return n; }
+function fmtDay(s) { if (!s) return "—"; const d = dayDate(s); return d.toLocaleDateString("en-US", { month: "short", day: "numeric" }); }
+function ago(ts) { if (!ts) return ""; const m = Math.round((Date.now() - ts) / 60000); if (m < 1) return "just now"; if (m < 60) return m + " min ago"; const h = Math.round(m / 60); if (h < 24) return h + " h ago"; return Math.round(h / 24) + " d ago"; }
+function lsGet(k) { try { const v = localStorage.getItem("sdrcc." + k); return v ? JSON.parse(v) : null; } catch { return null; } }
+function lsSet(k, v) { try { localStorage.setItem("sdrcc." + k, JSON.stringify(v)); } catch { } }
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 2600); }
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); toast("Copied"); }
+  catch { const ta = el("textarea", { class: "inp", style: "min-height:160px" }); ta.value = text; (btn?.parentElement || document.body).append(ta); ta.select(); toast("Select and copy the text below"); }
+}
+function pick(r, ...ks) {
+  for (const k of ks) if (r[k] !== undefined) return r[k];
+  const keys = Object.keys(r);
+  for (const k of ks) { const f = keys.find(x => x.toLowerCase() === k.toLowerCase()); if (f) return r[f]; }
+  return null;
+}
+const truthy = (v) => v === true || /^(true|1|yes|y)$/i.test(String(v ?? ""));
+
+/* ============================== periods ============================== */
+function periodRange(p) {
+  const t = today0();
+  if (p === "week") { const a = weekStart(t); return { start: a, end: addDays(a, 4), label: "Week of " + fmtDay(iso(a)) }; }
+  if (p === "month") { const a = new Date(t.getFullYear(), t.getMonth(), 1); const b = new Date(t.getFullYear(), t.getMonth() + 1, 0); return { start: a, end: b, label: a.toLocaleDateString("en-US", { month: "long", year: "numeric" }) }; }
+  const fy = (S.settings.fyStartMonth || 1) - 1;
+  const offset = ((t.getMonth() - fy) % 12 + 12) % 12;
+  const qStartMonth = t.getMonth() - (offset % 3);
+  const a = new Date(t.getFullYear(), qStartMonth, 1); const b = new Date(a.getFullYear(), a.getMonth() + 3, 0);
+  const qn = Math.floor(offset / 3) + 1;
+  return { start: a, end: b, label: "Q" + qn + " (" + fmtDay(iso(a)) + " – " + fmtDay(iso(b)) + ")" };
+}
+function periodClock(p) {
+  const r = periodRange(p); const t = today0();
+  const total = bizDays(r.start, r.end);
+  const done = t < r.start ? 0 : bizDays(r.start, addDays(t, -1)) + (isBiz(t) ? 0.5 : 0);
+  const left = Math.max(0, total - (t < r.start ? 0 : bizDays(r.start, t)) + (isBiz(t) ? 0.5 : 0));
+  return { ...r, total, done: Math.min(done, total), left, frac: total ? Math.min(1, Math.max(0.02, done / total)) : 1 };
+}
+const goalFactor = (p) => p === "week" ? 12 / 52 : p === "month" ? 1 : 3;
+
+/* ============================== Salesforce (genie) ============================== */
+const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED", "QUERY_RESULT_EXPIRED"]);
+function payloadOf(res) { let p = res?.payload; if (typeof p === "string") { try { p = JSON.parse(p); } catch { } } if ((!p || typeof p !== "object") && res?.content) { const t = res.content.find(c => c.type === "text"); try { p = JSON.parse(t.text); } catch { p = { content: { textAttachments: [t?.text || ""] }, status: "COMPLETED" }; } } return p || {}; }
+function cellVal(v) { if (v == null || typeof v !== "object") return v ?? null; if ("null_value" in v) return null; for (const k of ["string_value", "long_value", "double_value", "number_value", "boolean_value", "bool_value"]) if (k in v) return v[k]; return null; }
+function parseGenie(p) {
+  const c = p.content || {};
+  const text = (c.textAttachments || []).join("\n\n");
+  const att = (c.queryAttachments || [])[0];
+  if (!att) return { columns: [], rows: [], text, sql: null };
+  const sr = att.statement_response || {};
+  const cols = (sr.manifest?.schema?.columns || []).map(x => x.name);
+  const data = sr.result?.data_array || [];
+  const rows = data.map(r => { const vals = Array.isArray(r) ? r.map(cellVal) : (r.values || []).map(cellVal); const o = {}; cols.forEach((k, i) => o[k] = vals[i] ?? null); return o; });
+  return { columns: cols, rows, text, sql: att.query || null, truncated: !!sr.manifest?.truncated || (sr.manifest?.total_chunk_count || 1) > 1, total: sr.manifest?.total_row_count ?? rows.length };
+}
+async function sfAsk(question, { signal, onStage } = {}) {
+  if (!S.mcp) throw { code: "no_mcp", message: "Connectors are not available in this view." };
+  onStage?.("Sending to Salesforce…");
+  let p = payloadOf(await S.mcp.callTool(SF, SF_Q, { query: question }, { cache: false, signal }));
+  const conv = p.conversationId || p.conversation_id, msg = p.messageId || p.message_id;
+  const t0 = Date.now();
+  while (p.status && !TERMINAL.has(p.status)) {
+    if (Date.now() - t0 > 140000) throw { code: "timeout", message: "Salesforce took longer than 2 minutes. Try again." };
+    onStage?.(({ ASKING_AI: "Writing the query…", PENDING_WAREHOUSE: "Waiting for the warehouse…", EXECUTING_QUERY: "Running the query…" })[p.status] || "Working…");
+    await sleep(2500);
+    if (signal?.aborted) throw { code: "cancelled", message: "Stopped." };
+    p = payloadOf(await S.mcp.callTool(SF, SF_P, { conversation_id: conv, message_id: msg }, { cache: false, signal }));
+  }
+  if (p.status && p.status !== "COMPLETED") throw { code: "tool_error", message: "Salesforce returned " + p.status.toLowerCase().replace(/_/g, " ") + "." };
+  return parseGenie(p);
+}
+function sfErrorCopy(e) {
+  switch (e?.code) {
+    case "server_not_connected": return "Add the Salesforce MCP connector in claude.ai Settings → Connectors, then reload.";
+    case "needs_reauth": return "Reconnect Salesforce MCP in claude.ai Settings → Connectors.";
+    case "not_in_manifest": case "approval_required": case "consent_required": return "Salesforce isn't allowed for this page yet. Click Load Salesforce data and choose Allow.";
+    case "blocked_by_policy": return "Your organization blocks this connector for your account.";
+    case "selection_required": return "You have more than one Salesforce MCP connector. Pick one when claude.ai asks.";
+    case "server_unavailable": return "Salesforce didn't answer. Try again in a minute.";
+    case "no_mcp": return "Open this page in claude.ai to load live Salesforce data.";
+    case "cancelled": return "Stopped.";
+    default: return e?.message ? String(e.message).slice(0, 240) : "Salesforce query failed.";
+  }
+}
+
+const EXCL = "Exclude deleted opportunities and test opportunities (TEST_OPPORTUNITY, TEST_OPPORTUNITY_NEW).";
+const REP = "The SDR is the user in BDR_REP_LOOKUP joined to sf_user (use NAMEX as the rep name).";
+const PIPE = "pipeline_usd is the sum of the ACV field in USD; if ACV is not populated use AMOUNT_USD.";
+const QUERIES = {
+  repDaily: {
+    label: "SDR-sourced opportunities by rep and day",
+    ttl: 6 * 3600e3,
+    question: () => `${REP} For opportunities with BDR_REP_LOOKUP not null and CREATEDDATE from ${iso(addDays(today0(), -125))} through ${iso(today0())}. ${EXCL} Return one row per rep per created day with columns named exactly: rep, created_day (YYYY-MM-DD), opps_created, opps_won, opps_lost, pipeline_usd. ${PIPE} Order by created_day, rep. Return every row, no limit.`,
+    map: (rows) => rows.map(r => ({ rep: pick(r, "rep", "bdr_rep_name", "rep_name") || "Unknown", day: parseDay(pick(r, "created_day", "created_date", "day")), created: num(pick(r, "opps_created", "opportunities_created")) || 0, won: num(pick(r, "opps_won")) || 0, lost: num(pick(r, "opps_lost")) || 0, pipe: num(pick(r, "pipeline_usd", "acv_usd", "amount_usd")) || 0 })).filter(r => r.day)
+  },
+  seqRep: {
+    label: "Sequence attribution by rep (180 days)",
+    ttl: 12 * 3600e3,
+    question: () => `${REP} For opportunities with outreach_last_touch_sequence_c not null and CREATEDDATE from ${iso(addDays(today0(), -180))} through ${iso(today0())}. ${EXCL} Return one row per sequence (outreach_last_touch_sequence_c) and rep with columns named exactly: sequence, rep, opps_created, opps_won, opps_open, pipeline_usd, last_created (YYYY-MM-DD, latest CREATEDDATE). Use 'Unassigned' as rep when BDR_REP_LOOKUP is null. ${PIPE} Order by opps_created desc. Return every row, no limit.`,
+    map: (rows) => rows.map(r => ({ seq: pick(r, "sequence", "outreach_last_touch_sequence_c") || "(blank)", rep: pick(r, "rep") || "Unassigned", created: num(pick(r, "opps_created")) || 0, won: num(pick(r, "opps_won")) || 0, open: num(pick(r, "opps_open")) || 0, pipe: num(pick(r, "pipeline_usd")) || 0, last: parseDay(pick(r, "last_created")) }))
+  },
+  atRisk: {
+    label: "Open SDR-sourced opportunities with no recent activity",
+    ttl: 6 * 3600e3,
+    question: () => `${REP} Open opportunities (not closed) with BDR_REP_LOOKUP not null, created in the last 365 days, where DAYS_SINCE_LAST_ACTIVITY is at least 7 or LASTACTIVITYDATE is null. ${EXCL} Return columns named exactly: account (account name), opportunity (opportunity name), opp_id, rep, owner (opportunity owner name), stage, days_since_activity, last_activity_date (YYYY-MM-DD), last_sequence (outreach_last_touch_sequence_c), last_replied (mkto_si_sales_last_replied_c), created_day (YYYY-MM-DD), pipeline_usd, has_overdue_task. ${PIPE} Order by pipeline_usd desc nulls last, then days_since_activity desc. Limit 300.`,
+    map: (rows) => rows.map(oppRow)
+  },
+  hitList: {
+    label: "Open SDR-sourced opportunities from the last 45 days",
+    ttl: 3 * 3600e3,
+    question: () => `${REP} Open opportunities (not closed) with BDR_REP_LOOKUP not null and CREATEDDATE in the last 45 days. ${EXCL} Return columns named exactly: account (account name), opportunity (opportunity name), opp_id, rep, owner (opportunity owner name), stage, lead_source (LEADSOURCE), lead_source_type (LEAD_SOURCE_TYPE), created_day (YYYY-MM-DD), days_since_activity, last_activity_date (YYYY-MM-DD), last_sales_engagement (mkto_si_last_sales_engagement_c), last_replied (mkto_si_sales_last_replied_c), last_sequence (outreach_last_touch_sequence_c), last_touch_contact (outreach_last_touch_contact_c), has_open_activity, has_overdue_task, pipeline_usd. ${PIPE} Order by created_day desc. Limit 300.`,
+    map: (rows) => rows.map(oppRow)
+  }
+};
+function oppRow(r) {
+  const o = {
+    account: pick(r, "account", "account_name") || "—", opp: pick(r, "opportunity", "opportunity_name", "name") || "", id: pick(r, "opp_id", "id"),
+    rep: pick(r, "rep") || "—", owner: pick(r, "owner", "owner_name"), stage: pick(r, "stage", "stagename"),
+    leadSource: pick(r, "lead_source"), leadType: pick(r, "lead_source_type"), created: parseDay(pick(r, "created_day")),
+    lastAct: parseDay(pick(r, "last_activity_date")), lastEng: pick(r, "last_sales_engagement"), lastReplied: pick(r, "last_replied"),
+    seq: pick(r, "last_sequence"), contact: pick(r, "last_touch_contact"), openAct: truthy(pick(r, "has_open_activity")), overdue: truthy(pick(r, "has_overdue_task")),
+    pipe: num(pick(r, "pipeline_usd")) || 0
+  };
+  const d = num(pick(r, "days_since_activity"));
+  o.idle = d != null ? d : (daysAgo(o.lastAct) ?? daysAgo(o.created));
+  return o;
+}
+
+function loadSfCache() { for (const k of Object.keys(QUERIES)) { const c = lsGet("sf." + k); if (c?.data) { S.sf[k] = c.data; S.sfStatus[k] = { state: "ok", at: c.at, truncated: c.truncated, cached: true }; } } }
+let sfQueue = Promise.resolve();
+function runQuery(key) {
+  const q = QUERIES[key];
+  S.sfStatus[key] = { ...(S.sfStatus[key] || {}), state: "busy", stage: "Queued…" };
+  paintSfState();
+  const job = sfQueue.then(async () => {
+    try {
+      const res = await sfAsk(q.question(), { onStage: (s) => { S.sfStatus[key].stage = s; paintSfState(); } });
+      const data = q.map(res.rows);
+      S.sf[key] = data;
+      S.sfStatus[key] = { state: "ok", at: Date.now(), truncated: res.truncated, count: data.length };
+      lsSet("sf." + key, { at: Date.now(), data, truncated: res.truncated });
+    } catch (e) {
+      if (e?.retryable && !S.sfStatus[key].retried) { S.sfStatus[key].retried = true; await sleep((e.retryAfterMs || 3000) + Math.random() * 1500); return runQuery(key); }
+      S.sfStatus[key] = { ...(S.sfStatus[key] || {}), state: "err", err: sfErrorCopy(e), code: e?.code };
+    }
+    paintSfState(); bgRender();
+  });
+  sfQueue = job.catch(() => { });
+  return job;
+}
+function loadAll(force) {
+  if (!S.mcp) { toast("Open this page in claude.ai to load live Salesforce data."); return; }
+  for (const k of Object.keys(QUERIES)) { const st = S.sfStatus[k]; if (force || !st || st.state !== "ok" || Date.now() - (st.at || 0) > QUERIES[k].ttl) runQuery(k); }
+}
+function paintSfState() {
+  const box = $("sfState"); const sts = Object.values(S.sfStatus);
+  const busy = sts.filter(s => s.state === "busy"); const err = sts.filter(s => s.state === "err"); const ok = sts.filter(s => s.state === "ok");
+  let cls = "dot", txt = "Salesforce: not loaded";
+  if (busy.length) { cls += " busy"; txt = "Salesforce: " + (busy[0].stage || "loading…") + " (" + (Object.keys(QUERIES).length - busy.length) + "/" + Object.keys(QUERIES).length + ")"; }
+  else if (err.length && !ok.length) { cls += " err"; txt = "Salesforce: " + err[0].err; }
+  else if (ok.length) { cls += err.length ? " err" : " ok"; const at = Math.min(...ok.map(s => s.at || Date.now())); txt = "Salesforce: updated " + ago(at) + (err.length ? " · " + err.length + " failed" : ""); }
+  box.replaceChildren(el("i", { class: cls }), el("span", { text: txt }));
+  $("refreshBtn").textContent = ok.length ? "Refresh" : "Load Salesforce data";
+  $("refreshBtn").disabled = !!busy.length;
+}
+function sfBlock(key, what) {
+  const st = S.sfStatus[key];
+  if (st?.state === "ok") return null;
+  if (st?.state === "busy") return el("div", { class: "empty" }, el("strong", { text: "Loading " + what + " from Salesforce…" }), el("span", { class: "status-line" }, el("i", { class: "dot busy" }), st.stage || ""), el("span", { class: "small muted", text: "Each query takes 15–60 seconds." }));
+  if (st?.state === "err") return el("div", { class: "empty" }, el("strong", { text: "Couldn't load " + what + "." }), el("span", { text: st.err }), el("button", { class: "btn", type: "button", onclick: () => runQuery(key) }, "Try again"));
+  return el("div", { class: "empty" }, el("strong", { text: "Load " + what + " from Salesforce" }), el("span", { text: S.mcp ? "This pulls live data with your own Salesforce MCP access. Nothing is stored outside your browser." : "Open this page in claude.ai with the Salesforce MCP connector to see live data." }), S.mcp ? el("button", { class: "btn primary", type: "button", onclick: () => loadAll() }, "Load Salesforce data") : null);
+}
+function freshness(key) { const st = S.sfStatus[key]; if (!st || st.state !== "ok") return null; return el("span", { class: "status-line" }, el("span", { class: "src live" }, "Salesforce"), "updated " + ago(st.at) + (st.truncated ? " · partial result" : "")); }
+
+/* ============================== db ============================== */
+function subscribe() {
+  const db = S.db; if (!db) return;
+  const err = (what) => (e) => { console.warn(what, e); if (e?.code === "not_granted") S.dbReady = false; render(); };
+  db.doc("config/settings").onSnapshot(s => { const d = s.data(); S.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(d || {}), bench: { ...DEFAULT_SETTINGS.bench, ...(d?.bench || {}) } }; S.dbReady = true; bgRender(); }, err("settings"));
+  const coll = (name, fn) => db.collection(name).onSnapshot(s => { fn(s.docs.map(d => ({ _id: d.id, ...d.data() }))); S.dbReady = true; bgRender(); }, err(name));
+  coll("reps", (a) => { S.repDocs = Object.fromEntries(a.map(r => [r._id, r])); });
+  coll("activity", (a) => { S.activity = a; });
+  coll("seqstats", (a) => { S.seqStats = a; });
+  coll("signals", (a) => { S.signals = a; });
+  coll("strategy", (a) => { S.strategy = a.sort((x, y) => (x.order ?? 0) - (y.order ?? 0)); });
+  coll("sources", (a) => { S.sources = Object.fromEntries(a.map(r => [r._id, r])); });
+}
+async function dbSet(path, data, merge) {
+  if (!S.db) { toast("Saving needs this page open in claude.ai."); return false; }
+  try { const ref = S.db.doc(path); if (merge) { const cur = await ref.get(); if (cur.exists) await ref.update(data); else await ref.set(data); } else await ref.set(data); return true; }
+  catch (e) { toast(e?.code === "not_granted" ? "You have view-only access to this page." : "Couldn't save: " + (e?.message || e?.code)); return false; }
+}
+async function dbDel(path) { if (!S.db) return; try { await S.db.doc(path).delete(); } catch (e) { toast("Couldn't delete: " + (e?.message || e?.code)); } }
+const debounced = {};
+function saveLater(key, fn, ms = 700) { clearTimeout(debounced[key]); debounced[key] = setTimeout(fn, ms); }
+
+/* ============================== derived data ============================== */
+function repNames() {
+  const set = new Set();
+  (S.sf.repDaily || []).forEach(r => set.add(r.rep));
+  Object.values(S.repDocs).forEach(r => r.name && set.add(r.name));
+  S.activity.forEach(a => a.rep && set.add(a.rep));
+  return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b));
+}
+function teamReps() {
+  const all = repNames();
+  const docs = Object.values(S.repDocs);
+  if (!docs.some(d => d.active)) return all;
+  return all.filter(n => S.repDocs[slug(n)]?.active);
+}
+function repCfg(name) {
+  const d = S.repDocs[slug(name)] || {};
+  return {
+    name, region: d.region || "", active: !!d.active,
+    mtgGoal: d.monthlyMeetingGoal ?? S.settings.defaultMonthlyMeetingGoal,
+    dialGoal: d.weeklyDialGoal ?? S.settings.defaultWeeklyDialGoal,
+    emailGoal: d.weeklyEmailGoal ?? S.settings.defaultWeeklyEmailGoal,
+    ramp: d.ramp ?? 1, custom: !!S.repDocs[slug(name)]
+  };
+}
+function inRange(day, r) { if (!day) return false; const d = dayDate(day); return d >= r.start && d <= r.end; }
+function activityIn(rep, r) { return S.activity.filter(a => (!rep || a.rep === rep) && inRange(a.week, { start: addDays(r.start, -6), end: r.end }) && dayDate(a.week) >= weekStart(r.start)); }
+function activityTrailing(rep, weeks = 8) { const from = addDays(weekStart(today0()), -7 * weeks); return S.activity.filter(a => a.rep === rep && a.week && dayDate(a.week) >= from); }
+function hasMeetingImports(r) { return S.activity.some(a => a.meetings != null && inRange(a.week, { start: weekStart(r.start), end: r.end })); }
+
+function repRates(rep) {
+  const b = S.settings.bench; const rows = activityTrailing(rep);
+  const dials = sum(rows, x => x.dials), con = sum(rows, x => x.connects), em = sum(rows, x => x.emails), rep_ = sum(rows, x => x.replies), mt = sum(rows, x => x.meetings);
+  const out = { cr: b.connectRate, c2m: b.connectToMeeting, rr: b.replyRate, r2m: b.replyToMeeting, k: 1, basis: "benchmark", dials, emails: em, meetings: mt, connects: con, replies: rep_ };
+  let own = false;
+  if (dials >= 150 && con > 0) { out.cr = con / dials; own = true; }
+  if (em >= 200 && rep_ > 0) { out.rr = rep_ / em; own = true; }
+  if (own && mt > 0) {
+    const predicted = dials * out.cr * out.c2m + em * out.rr * out.r2m;
+    if (predicted > 0) out.k = clamp(mt / predicted, 0.25, 4);
+    out.c2m = clamp(out.c2m * out.k, 0.01, 0.9); out.r2m = clamp(out.r2m * out.k, 0.01, 0.95);
+  }
+  if (own) out.basis = "own";
+  return out;
+}
+
+function paceRows(period) {
+  const clk = periodClock(period);
+  const daily = S.sf.repDaily || [];
+  return teamReps().map(name => {
+    const cfg = repCfg(name);
+    const goal = Math.max(0, Math.round(cfg.mtgGoal * goalFactor(period) * cfg.ramp * 10) / 10);
+    const opps = daily.filter(r => r.rep === name && inRange(r.day, clk));
+    const oppsN = sum(opps, x => x.created);
+    const act = activityIn(name, clk);
+    const mtgImp = act.some(a => a.meetings != null) ? sum(act, a => a.meetings) : null;
+    const actual = mtgImp != null ? mtgImp : oppsN;
+    const mtgSrc = mtgImp != null ? "import" : "proxy";
+    const expected = goal * clk.frac;
+    const pace = expected > 0 ? actual / expected : null;
+    const projected = clk.frac > 0 ? actual / clk.frac : actual;
+    const remaining = Math.max(0, goal - actual);
+    const perDay = clk.left > 0 ? remaining / clk.left : remaining;
+    const rt = repRates(name);
+    const mix = S.settings.channelMix;
+    const dialsDay = perDay * mix / (rt.cr * rt.c2m);
+    const emailsDay = perDay * (1 - mix) / (rt.rr * rt.r2m);
+    const dials = act.length ? sum(act, a => a.dials) : null, connects = act.length ? sum(act, a => a.connects) : null, emails = act.length ? sum(act, a => a.emails) : null;
+    return { name, cfg, goal, actual, expected, pace, projected, remaining, perDay, dialsDay, emailsDay, rt, oppsN, pipe: sum(opps, x => x.pipe), won: sum(opps, x => x.won), dials, connects, emails, connectRate: dials ? connects / dials : null, mtgSrc, trend: weeklySeries(name, 12), status: paceStatus(pace, goal) };
+  });
+}
+function paceStatus(p, goal) {
+  if (!goal) return { cls: "", label: "No goal" };
+  if (p == null) return { cls: "", label: "—" };
+  if (p >= 1.05) return { cls: "good", label: "Ahead" };
+  if (p >= 0.9) return { cls: "good", label: "On pace" };
+  if (p >= 0.7) return { cls: "warn", label: "Behind" };
+  return { cls: "crit", label: "At risk" };
+}
+function weeklySeries(rep, n) {
+  const ws = weekStart(today0()); const out = [];
+  const daily = S.sf.repDaily || [];
+  for (let i = n - 1; i >= 0; i--) {
+    const a = addDays(ws, -7 * i), b = addDays(a, 6);
+    const rows = daily.filter(r => (!rep || r.rep === rep) && inRange(r.day, { start: a, end: b }));
+    out.push({ week: iso(a), v: sum(rows, x => x.created) });
+  }
+  return out;
+}
+
+function signalIndex() {
+  const idx = new Map();
+  for (const s of S.signals) {
+    const k = normCo(s.account); if (!k) continue;
+    const age = daysAgo(s.date); if (age != null && age > 45) continue;
+    const cur = idx.get(k) || { score: 0, types: new Set(), topics: new Set(), latest: null };
+    cur.score = Math.max(cur.score, num(s.score) ?? 50); cur.types.add(s.type || "signal"); if (s.topic) cur.topics.add(s.topic);
+    if (s.date && (!cur.latest || s.date > cur.latest)) cur.latest = s.date;
+    idx.set(k, cur);
+  }
+  for (const v of idx.values()) v.summary = [...v.types].join(", ") + (v.topics.size ? " · " + [...v.topics].slice(0, 2).join(", ") : "") + " (" + Math.round(v.score) + ")";
+  return idx;
+}
+const isInbound = (o) => /inbound|contact|web|demo|trial|chat|form|free|ib\b|\[.*ib\]/i.test([o.leadSource, o.leadType, o.seq].filter(Boolean).join(" "));
+function scoreOpp(o, sig) {
+  let s = 0; const why = [];
+  const rep = daysAgo(o.lastReplied), eng = daysAgo(o.lastEng), age = daysAgo(o.created), inbound = isInbound(o);
+  if (rep != null && rep <= 7) { s += 30; why.push("Replied " + (rep === 0 ? "today" : rep + "d ago")); } else if (rep != null && rep <= 30) { s += 15; why.push("Replied " + rep + "d ago"); }
+  if (eng != null && eng <= 3) { s += 20; why.push("Sales touch engaged " + (eng === 0 ? "today" : eng + "d ago")); } else if (eng != null && eng <= 14) { s += 10; why.push("Engaged " + eng + "d ago"); }
+  if (inbound) { s += 15; why.push("Inbound"); }
+  if (age != null && age <= 7) { s += 10; why.push("New, " + age + "d old"); }
+  if (sig) { s += Math.min(25, Math.round(sig.score * 0.25)); why.push(sig.summary); }
+  if (o.openAct) s += 5;
+  if (o.overdue) { s += 5; why.push("Overdue task"); }
+  if (o.idle != null && o.idle >= S.settings.stalledDays) why.push("Idle " + o.idle + "d");
+  const cats = [];
+  if (inbound && age != null && age <= 7) cats.push("New inbound");
+  if (sig || (rep != null && rep <= 14) || (eng != null && eng <= 7)) cats.push("High intent");
+  if ((o.idle != null && o.idle >= S.settings.stalledDays) || o.overdue) cats.push("Stalled");
+  return { score: Math.min(100, s), why, cats, nba: nextAction(o, { rep, eng, age, inbound, sig }) };
+}
+function nextAction(o, x) {
+  const st = S.settings;
+  if (x.rep != null && x.rep <= 3) return { k: "call", a: "Call now", r: "Fresh reply. Call while it's warm." };
+  if (x.inbound && x.age != null && x.age <= 2) return { k: "call", a: "Call now", r: "Inbound under 48 hours old. Speed to lead wins." };
+  if (o.overdue) return { k: "fix", a: "Clear overdue task", r: "A committed task is past due." };
+  if (x.sig && (o.idle ?? 99) >= 3) return { k: "call", a: "Call now", r: "Intent signal with no touch in " + (o.idle ?? "several") + " days." };
+  if (x.eng != null && x.eng <= 7 && (x.rep == null || x.rep > 14)) return { k: "video", a: "Send personalized video", r: "Engaging with touches but not replying." };
+  if (o.idle != null && o.idle >= st.atRiskDays) return { k: "reengage", a: "Re-engage: new angle", r: "No activity in " + o.idle + " days. Change the message and multi-thread." };
+  if (o.idle != null && o.idle >= st.stalledDays) return { k: "fix", a: "Call + email today", r: "Stalled " + o.idle + " days. Double-tap on two channels." };
+  if (o.seq) return { k: "wait", a: "Wait for sequence", r: "Active in a sequence with a recent touch." };
+  return { k: "wait", a: "Wait for next step", r: "Recently touched. Let the next step land." };
+}
+function nbaPill(n) { return el("span", { class: "nba " + n.k, title: n.r }, n.a); }
+
+function seqAgg() {
+  const rows = S.sf.seqRep || []; const m = new Map();
+  for (const r of rows) {
+    const c = m.get(r.seq) || { seq: r.seq, created: 0, won: 0, open: 0, pipe: 0, reps: new Set(), last: null, byRep: [] };
+    c.created += r.created; c.won += r.won; c.open += r.open; c.pipe += r.pipe; if (r.rep && r.rep !== "Unassigned") c.reps.add(r.rep);
+    if (r.last && (!c.last || r.last > c.last)) c.last = r.last; c.byRep.push(r); m.set(r.seq, c);
+  }
+  const list = [...m.values()];
+  const totC = sum(list, x => x.created), totW = sum(list, x => x.won);
+  const teamWR = totC ? totW / totC : 0;
+  const sorted = list.map(x => x.created).sort((a, b) => a - b);
+  const p75 = sorted.length ? sorted[Math.floor(sorted.length * 0.75)] : 0;
+  const stats = new Map(S.seqStats.map(s => [slug(s.name), s]));
+  for (const x of list) {
+    x.wr = x.created ? x.won / x.created : null; x.nReps = x.reps.size; x.stat = stats.get(slug(x.seq)) || null;
+    const stale = x.last && daysAgo(x.last) > 60;
+    if (stale) x.cls = { k: "", label: "Gone quiet", tip: "No new opportunities in 60+ days." };
+    else if (x.created >= Math.max(5, p75) && x.nReps >= 3) x.cls = { k: "good", label: "Staple", tip: "High output and used across the team." };
+    else if (x.created >= 3 && x.wr != null && x.wr >= Math.max(teamWR * 1.25, teamWR + 0.05) && x.nReps <= 2) x.cls = { k: "info", label: "Underused", tip: "Converts above the team rate but only 1–2 reps run it." };
+    else if (x.created >= 5 && x.wr != null && x.wr < teamWR * 0.5) x.cls = { k: "crit", label: "Low yield", tip: "Creates opportunities that rarely close. Review the targeting." };
+    else x.cls = { k: "", label: "Steady", tip: "Average performance." };
+  }
+  for (const s of S.seqStats) if (!m.has(s.name) && ![...m.keys()].some(k => slug(k) === slug(s.name))) {
+    const del = num(s.delivered) || 0; const mt = num(s.meetings) || 0; const pros = num(s.prospects) || 0;
+    list.push({ seq: s.name, created: 0, won: 0, open: 0, pipe: 0, reps: new Set(), nReps: 0, last: null, wr: null, byRep: [], stat: s, cls: pros > 0 && mt === 0 ? { k: "warn", label: "No pipeline", tip: "Has prospects in Outreach but no attributed opportunities." } : { k: "", label: "Not attributed", tip: "In Outreach stats but no opportunity names it as last touch." }, _del: del });
+  }
+  return { list, teamWR, totC, totW };
+}
+
+/* ============================== charts ============================== */
+function sparkline(series, w = 104, h = 26) {
+  const max = Math.max(1, ...series.map(s => s.v));
+  const x = (i) => 2 + i * (w - 4) / Math.max(1, series.length - 1); const y = (v) => h - 3 - (v / max) * (h - 6);
+  const pts = series.map((s, i) => x(i) + "," + y(s.v)).join(" ");
+  const svg = sv("svg", { class: "spark", width: w, height: h, viewBox: "0 0 " + w + " " + h, role: "img", "aria-label": "Weekly SDR-sourced opportunities, last " + series.length + " weeks: " + series.map(s => s.v).join(", ") });
+  svg.append(sv("polygon", { points: "2," + (h - 3) + " " + pts + " " + x(series.length - 1) + "," + (h - 3), fill: "var(--accent-soft)" }));
+  svg.append(sv("polyline", { points: pts, fill: "none", stroke: "var(--accent)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  const last = series[series.length - 1]; if (last) svg.append(sv("circle", { cx: x(series.length - 1), cy: y(last.v), r: 3, fill: "var(--accent)", stroke: "var(--surface)", "stroke-width": 1.5 }));
+  return svg;
+}
+function weeklyBars(series, label) {
+  const W = 640, H = 180, pl = 30, pb = 24, pt = 10;
+  const max = Math.max(1, ...series.map(s => s.v)); const niceMax = Math.ceil(max / 2) * 2 || 2;
+  const bw = (W - pl - 8) / series.length;
+  const svg = sv("svg", { viewBox: "0 0 " + W + " " + H, width: "100%", role: "img", "aria-label": label, style: "max-width:100%;display:block" });
+  for (let i = 0; i <= 2; i++) { const v = niceMax * i / 2; const yy = H - pb - (v / niceMax) * (H - pb - pt); svg.append(sv("line", { x1: pl, x2: W - 4, y1: yy, y2: yy, stroke: "var(--line)", "stroke-width": 1 })); const t = sv("text", { x: pl - 6, y: yy + 4, "text-anchor": "end", "font-size": 11, fill: "var(--ink-3)" }); t.textContent = fmtN(v); svg.append(t); }
+  series.forEach((s, i) => {
+    const hh = (s.v / niceMax) * (H - pb - pt); const xx = pl + i * bw + 2; const ww = Math.max(4, bw - 4);
+    const g = sv("g", {});
+    g.append(sv("rect", { x: pl + i * bw, y: pt, width: bw, height: H - pb - pt, fill: "transparent" }));
+    const rr = Math.min(4, hh / 2, ww / 2);
+    if (s.v > 0) g.append(sv("path", { d: `M${xx},${H - pb} V${H - pb - hh + rr} q0,-${rr} ${rr},-${rr} h${ww - 2 * rr} q${rr},0 ${rr},${rr} V${H - pb} Z`, fill: i === series.length - 1 ? "var(--accent)" : "var(--accent-soft)", stroke: i === series.length - 1 ? "none" : "var(--accent)", "stroke-width": 1 }));
+    if ((series.length - 1 - i) % 2 === 0 || series.length <= 8) { const t = sv("text", { x: pl + i * bw + bw / 2, y: H - 7, "text-anchor": "middle", "font-size": 10.5, fill: "var(--ink-3)" }); t.textContent = fmtDay(s.week); g.append(t); }
+    g.addEventListener("pointerenter", (ev) => showTip(ev, "Week of " + fmtDay(s.week) + ": " + s.v + " opp" + (s.v === 1 ? "" : "s")));
+    g.addEventListener("pointermove", moveTip); g.addEventListener("pointerleave", hideTip);
+    svg.append(g);
+  });
+  return svg;
+}
+function showTip(ev, text) { const t = $("tip"); t.textContent = text; t.hidden = false; moveTip(ev); }
+function moveTip(ev) { const t = $("tip"); t.style.left = ev.clientX + "px"; t.style.top = ev.clientY + "px"; }
+function hideTip() { $("tip").hidden = true; }
+function paceBar(actual, goal, expected, cls) {
+  const scale = Math.max(goal, actual, 1) * 1.05;
+  return el("div", { class: "pbar", role: "img", "aria-label": fmtN(actual, 1) + " of " + fmtN(goal, 1) + ", expected " + fmtN(expected, 1) + " by today" },
+    el("div", { class: "pbar-fill " + (cls || ""), style: "width:" + clamp(actual / scale * 100, 0, 100) + "%" }),
+    goal ? el("div", { class: "pbar-mark", style: "left:calc(" + clamp(expected / scale * 100, 0, 100) + "% - 1px)", title: "Where they should be today" }) : null);
+}
+
+/* ============================== table helper ============================== */
+function table(id, cols, rows, opts = {}) {
+  const wrap = el("div", { class: "tbl-wrap" });
+  const st = sortState[id] || (sortState[id] = { key: opts.sort || null, dir: opts.dir || -1 });
+  function draw() {
+    const t = el("table", { class: "tbl" }); const tr = el("tr");
+    for (const c of cols) {
+      const th = el("th", { class: c.num ? "num" : "", scope: "col" });
+      if (c.sortable === false) th.textContent = c.label;
+      else th.append(el("button", { type: "button", class: "th-btn", onclick: () => { if (st.key === c.key) st.dir = -st.dir; else { st.key = c.key; st.dir = c.num ? -1 : 1; } draw(); } }, c.label, st.key === c.key ? (st.dir < 0 ? " ↓" : " ↑") : ""));
+      tr.append(th);
+    }
+    t.append(el("thead", null, tr));
+    let rs = rows.slice();
+    if (st.key) { const c = cols.find(x => x.key === st.key); if (c) { const g = c.get || (r => r[c.key]); rs.sort((a, b) => { const x = g(a), y = g(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x > y ? 1 : x < y ? -1 : 0) * st.dir; }); } }
+    const tb = el("tbody");
+    for (const r of rs.slice(0, opts.limit || 500)) { const row = el("tr"); for (const c of cols) { const v = c.cell ? c.cell(r) : (c.get ? c.get(r) : r[c.key]); row.append(el("td", { class: (c.num ? "num " : "") + (c.cls || "") }, v == null || v === "" ? "—" : v)); } tb.append(row); }
+    t.append(tb); wrap.replaceChildren(t);
+  }
+  draw(); return wrap;
+}
+const two = (a, b) => el("div", null, el("div", { class: "cell-main", text: a }), b ? el("div", { class: "cell-sub", text: b }) : null);
+
+/* ============================== views ============================== */
+function head(eyebrow, title, sub, right) {
+  return el("div", { class: "view-head" }, el("div", { class: "section" }, el("div", { class: "eyebrow", text: eyebrow }), el("h1", { text: title }), sub ? el("p", { class: "sub", style: "margin:0", text: sub }) : null), right || null);
+}
+function tile(label, val, foot) { return el("div", { class: "tile" }, el("div", { class: "tile-label", text: label }), el("div", { class: "tile-val" }, val), el("div", { class: "tile-foot" }, foot || "")); }
+function srcTag(kind, text) { return el("span", { class: "src " + kind }, text); }
+function gapLink(text) { return el("a", { href: "#sources", class: "btn link small" }, text); }
+function filterRep(rows) { return S.rep ? rows.filter(r => r.rep === S.rep || r.name === S.rep) : rows; }
+
+function viewPace() {
+  const clk = periodClock(S.period);
+  const rows = filterRep(paceRows(S.period));
+  const nImp = rows.filter(r => r.mtgSrc === "import").length;
+  const useImp = rows.length > 0 && nImp === rows.length;
+  const mixed = nImp > 0 && !useImp;
+  const mtgLabel = useImp ? "Meetings booked" : mixed ? "Meetings booked (partly proxy)" : "Meetings booked (proxy)";
+  const v = el("div", { class: "view" });
+  v.append(head("Team pace · " + clk.label, S.rep ? S.rep : "Is the team on pace?",
+    "Business day " + fmtN(clk.done, 1) + " of " + clk.total + ". " + (useImp ? "Meetings come from imported Outreach activity." : mixed ? nImp + " of " + rows.length + " reps have imported Outreach meetings; the rest use SDR-sourced opportunities as a stand-in." : "Until a meetings feed exists, SDR-sourced opportunities stand in for meetings booked.")));
+  const blk = sfBlock("repDaily", "SDR-sourced opportunities");
+  const goal = sum(rows, r => r.goal), act = sum(rows, r => r.actual), exp = sum(rows, r => r.expected);
+  const teamPace = exp ? act / exp : null; const ps = paceStatus(teamPace, goal);
+  const anyAct = rows.some(r => r.dials != null);
+  const dials = sum(rows, r => r.dials), con = sum(rows, r => r.connects), em = sum(rows, r => r.emails);
+  const behind = rows.filter(r => r.status.label === "Behind").length, risk = rows.filter(r => r.status.label === "At risk").length;
+  const dialGoal = sum(rows, r => r.cfg.dialGoal) * (S.period === "week" ? 1 : S.period === "month" ? 52 / 12 : 13);
+  const emGoal = sum(rows, r => r.cfg.emailGoal) * (S.period === "week" ? 1 : S.period === "month" ? 52 / 12 : 13);
+  v.append(el("div", { class: "tiles" },
+    tile(mtgLabel, [fmtN(act), el("small", null, " / " + fmtN(goal))], [el("span", { class: "pill " + ps.cls, text: ps.label + (teamPace != null ? " · " + fmtPct(teamPace) : "") }), srcTag(useImp ? "import" : "live", useImp ? "Outreach import" : mixed ? "Mixed" : "Salesforce")]),
+    tile("SDR-sourced pipeline", fmtUsd(sum(rows, r => r.pipe)), [fmtN(sum(rows, r => r.oppsN)) + " opps · " + fmtN(sum(rows, r => r.won)) + " won so far", srcTag("live", "Salesforce")]),
+    tile("Dials", anyAct ? [fmtN(dials), el("small", null, " / " + fmtN(dialGoal))] : "—", anyAct ? srcTag("import", "Outreach import") : [srcTag("missing", "No feed"), gapLink("Import or request")]),
+    tile("Emails sent", anyAct ? [fmtN(em), el("small", null, " / " + fmtN(emGoal))] : "—", anyAct ? srcTag("import", "Outreach import") : [srcTag("missing", "No feed"), gapLink("Import or request")]),
+    tile("Connect rate", anyAct && dials ? fmtPct(con / dials, 1) : "—", anyAct ? "Benchmark " + fmtPct(S.settings.bench.connectRate, 1) : [srcTag("missing", "No feed")]),
+    tile("Reps off pace", fmtN(behind + risk), [el("span", { class: "pill warn", text: behind + " behind" }), el("span", { class: "pill crit", text: risk + " at risk" })])
+  ));
+  if (blk && !S.sf.repDaily) { v.append(blk); return v; }
+  const gap = Math.max(0, goal - act);
+  if (goal) v.append(el("div", { class: "banner" + (ps.cls === "crit" ? " crit" : ps.cls === "warn" ? " warn" : "") },
+    el("span", null, gap > 0 ? `The team needs ${fmtN(gap)} more ${useImp ? "meetings" : "SDR-sourced opportunities"} in ${fmtN(clk.left, 1)} business days, about ${fmtN(clk.left ? gap / clk.left : gap, 1)} a day. Reps behind pace own ${fmtN(sum(rows.filter(r => r.status.cls !== "good"), r => r.remaining))} of that gap.` : "The team has already reached this period's goal."),
+    !Object.values(S.repDocs).some(d => d.active) ? el("a", { href: "#goals", class: "btn sm" }, "Pick your team and set goals") : null));
+  v.append(el("div", { class: "section" },
+    el("div", { class: "section-head" }, el("h2", { text: "Rep pace and the activity it takes to close the gap" }), freshness("repDaily")),
+    el("p", { class: "small muted", style: "margin:0", text: "Bar: progress toward goal. Tick: where they should be today. Dials and emails a day are worked back from each rep's own last-8-week conversion when Outreach activity is imported, otherwise from the benchmarks in Goals." }),
+    rows.length ? table("pace", [
+      { key: "name", label: "Rep", cell: r => two(r.name, r.cfg.region || (r.cfg.custom ? "" : "Default goal")) },
+      { key: "actual", label: useImp ? "Meetings" : "Mtgs or opps", num: true, cell: r => el("span", { class: "tnum", title: r.mtgSrc === "import" ? "Meetings from Outreach import" : "SDR-sourced opportunities from Salesforce" }, fmtN(r.actual) + " / " + fmtN(r.goal, r.goal % 1 ? 1 : 0), r.mtgSrc === "proxy" && !useImp && mixed ? el("span", { class: "muted", text: " opps" }) : null) },
+      { key: "bar", label: "Progress", sortable: false, cell: r => paceBar(r.actual, r.goal, r.expected, r.status.cls) },
+      { key: "pace", label: "Pace", num: true, get: r => r.pace, cell: r => el("span", { class: "pill " + r.status.cls, text: r.status.label + (r.pace != null ? " " + fmtPct(r.pace) : "") }) },
+      { key: "projected", label: "Projected", num: true, cell: r => fmtN(r.projected, 1) },
+      { key: "perDay", label: "Need / day", num: true, cell: r => r.remaining ? fmtN(r.perDay, 1) : "Done" },
+      { key: "dialsDay", label: "Dials / day", num: true, cell: r => r.remaining ? fmtN(r.dialsDay) : "—" },
+      { key: "emailsDay", label: "Emails / day", num: true, cell: r => r.remaining ? fmtN(r.emailsDay) : "—" },
+      { key: "basis", label: "Rates", get: r => r.rt.basis, cell: r => el("span", { class: "src " + (r.rt.basis === "own" ? "import" : "manual"), title: "Connect " + fmtPct(r.rt.cr, 1) + " · connect→mtg " + fmtPct(r.rt.c2m) + " · reply " + fmtPct(r.rt.rr, 1) + " · reply→mtg " + fmtPct(r.rt.r2m) }, r.rt.basis === "own" ? "Own" : "Benchmark") },
+      { key: "trend", label: "12-wk trend", sortable: false, cell: r => sparkline(r.trend) }
+    ], rows, { sort: "pace", dir: 1 }) : el("div", { class: "empty" }, el("strong", { text: "No reps yet." }), "Reps appear once Salesforce data loads or you add them in Goals.")
+  ));
+  return v;
+}
+
+function viewReps() {
+  const names = teamReps(); const name = S.rep || lsGet("repView") || names[0];
+  const v = el("div", { class: "view" });
+  const sel = el("select", { class: "inp", id: "repPick", style: "width:auto", onchange: (e) => { lsSet("repView", e.target.value); render(); } }, names.map(n => el("option", { value: n, selected: n === name ? true : null }, n)));
+  v.append(head("Rep scorecard", name || "Pick a rep", "Pace, funnel and the sequences that are producing for this rep.", names.length && !S.rep ? el("div", { class: "field" }, el("label", { for: "repPick", text: "Rep" }), sel) : null));
+  if (!name) { v.append(sfBlock("repDaily", "your SDR roster") || el("div", { class: "empty", text: "No reps yet." })); return v; }
+  const r = paceRows(S.period).find(x => x.name === name) || paceRows(S.period)[0];
+  if (!r) { v.append(sfBlock("repDaily", "rep data") || el("div", { class: "empty", text: "No data for this rep yet." })); return v; }
+  const rt = r.rt; const clk = periodClock(S.period);
+  v.append(el("div", { class: "tiles" },
+    tile("Pace this " + S.period, el("span", { class: "pill " + r.status.cls, style: "font-size:15px", text: r.status.label + (r.pace != null ? " · " + fmtPct(r.pace) : "") }), fmtN(r.actual) + " of " + fmtN(r.goal, 1) + " · projected " + fmtN(r.projected, 1)),
+    tile("Needed per day", r.remaining ? fmtN(r.perDay, 1) : "Done", "over " + fmtN(clk.left, 1) + " business days left"),
+    tile("Dials per day", r.remaining ? fmtN(r.dialsDay) : "—", fmtPct(S.settings.channelMix) + " of meetings from phone"),
+    tile("Emails per day", r.remaining ? fmtN(r.emailsDay) : "—", fmtPct(1 - S.settings.channelMix) + " from email"),
+    tile("SDR-sourced pipeline", fmtUsd(r.pipe), fmtN(r.oppsN) + " opps this " + S.period),
+    tile("Conversion basis", rt.basis === "own" ? "Own rates" : "Benchmark", rt.basis === "own" ? "last 8 weeks of Outreach activity" : [srcTag("missing", "No activity feed"), gapLink("Import")])
+  ));
+  const funnel = (label, top, mid, bottom, r1, r2) => el("div", { class: "panel" }, el("h2", { text: label }),
+    el("div", { class: "section" }, [[top[0], top[1], null], [mid[0], mid[1], r1], [bottom[0], bottom[1], r2]].map(([l, val, rate], i) => el("div", { class: "row", style: "justify-content:space-between" },
+      el("span", null, l), el("span", { class: "tnum" }, val == null ? "—" : fmtN(val), rate != null ? el("span", { class: "muted", text: "  (" + fmtPct(rate, 1) + ")" }) : null),
+      el("div", { class: "pbar", style: "flex-basis:100%" }, el("div", { class: "pbar-fill", style: "width:" + (i === 0 ? (top[1] ? 100 : 0) : top[1] && val ? clamp(val / top[1] * 100, 1.5, 100) : 0) + "%" }))))));
+  const g2 = el("div", { class: "grid-2" });
+  g2.append(funnel("Phone funnel · last 8 weeks", ["Dials", rt.dials || null], ["Connects", rt.connects || null], ["Meetings (all channels)", rt.meetings || null], rt.dials ? rt.cr : null, null));
+  g2.append(funnel("Email funnel · last 8 weeks", ["Emails sent", rt.emails || null], ["Replies", rt.replies || null], ["Meetings (all channels)", rt.meetings || null], rt.emails ? rt.rr : null, null));
+  v.append(g2);
+  const rateRow = (l, own, b) => el("tr", null, el("td", { text: l }), el("td", { class: "num", text: fmtPct(own, 1) }), el("td", { class: "num muted", text: fmtPct(b, 1) }));
+  const b = S.settings.bench;
+  v.append(el("div", { class: "grid-2" },
+    el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: "Weekly SDR-sourced opportunities" }), freshness("repDaily")), S.sf.repDaily ? weeklyBars(weeklySeries(name, 12), "Weekly SDR-sourced opportunities for " + name) : sfBlock("repDaily", "weekly trend")),
+    el("div", { class: "panel" }, el("h2", { text: "Rates used for activity math" }), el("div", { class: "tbl-wrap" }, el("table", { class: "tbl" }, el("thead", null, el("tr", null, el("th", { text: "Step" }), el("th", { class: "num", text: rt.basis === "own" ? "This rep" : "In use" }), el("th", { class: "num", text: "Benchmark" }))),
+      el("tbody", null, rateRow("Dial → connect", rt.cr, b.connectRate), rateRow("Connect → meeting", rt.c2m, b.connectToMeeting), rateRow("Email → reply", rt.rr, b.replyRate), rateRow("Reply → meeting", rt.r2m, b.replyToMeeting)))),
+      el("p", { class: "small muted", style: "margin:0", text: rt.basis === "own" ? "Connect and reply rates are this rep's own. Meeting conversion is the benchmark scaled so the model matches the meetings they actually booked (factor " + rt.k.toFixed(2) + ")." : "Import Outreach activity to replace benchmarks with this rep's own rates." }))
+  ));
+  const seqs = (S.sf.seqRep || []).filter(x => x.rep === name).sort((a, b) => b.created - a.created);
+  const team = seqAgg();
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "This rep's sequences that produced pipeline (180 days)" }), freshness("seqRep")),
+    S.sf.seqRep ? (seqs.length ? table("repseq", [
+      { key: "seq", label: "Sequence", cell: x => el("span", { class: "wrap-text", style: "display:block", text: x.seq }) },
+      { key: "created", label: "Opps", num: true }, { key: "won", label: "Won", num: true },
+      { key: "wr", label: "Win rate", num: true, get: x => x.created ? x.won / x.created : null, cell: x => fmtPct(x.created ? x.won / x.created : null) },
+      { key: "team", label: "Team win rate", num: true, sortable: false, cell: x => { const t = team.list.find(y => y.seq === x.seq); return fmtPct(t?.wr); } },
+      { key: "last", label: "Last opp", get: x => x.last, cell: x => fmtDay(x.last) }
+    ], seqs, { sort: "created" }) : el("div", { class: "empty", text: "No opportunities name this rep with a last-touch sequence in the last 180 days." })) : sfBlock("seqRep", "sequence attribution")));
+  const coach = el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: "1:1 coaching brief" }), S.sample ? el("button", { class: "btn primary", type: "button", onclick: (e) => coachBrief(r, seqs, coachOut, e.currentTarget) }, "Draft with Claude") : el("span", { class: "small muted", text: "Open in claude.ai to draft with Claude." })));
+  const coachOut = el("div", { class: "msg bot", style: "max-width:none", hidden: true });
+  coach.append(coachOut); v.append(coach);
+  return v;
+}
+async function coachBrief(r, seqs, out, btn) {
+  btn.disabled = true; out.hidden = false; out.textContent = "Thinking…";
+  const ctx = { rep: r.name, period: S.period, goal: r.goal, actual: r.actual, pace: r.pace, projected: r.projected, needPerDay: r.perDay, dialsPerDay: Math.round(r.dialsDay), emailsPerDay: Math.round(r.emailsDay), rates: { basis: r.rt.basis, connect: r.rt.cr, connectToMeeting: r.rt.c2m, reply: r.rt.rr, replyToMeeting: r.rt.r2m }, last8Weeks: { dials: r.rt.dials, connects: r.rt.connects, emails: r.rt.emails, replies: r.rt.replies, meetings: r.rt.meetings }, weeklyOpps: r.trend.map(t => t.v), topSequences: seqs.slice(0, 8).map(s => ({ sequence: s.seq, opps: s.created, won: s.won })) };
+  try {
+    await S.sample(`You are an SDR performance manager at DigiCert preparing a 15-minute 1:1. Using only the data below, write: (1) a two-sentence read on where this rep stands, (2) the one behavior to change this week with a number attached, (3) which sequence to lean into and why, (4) three questions to ask the rep. Plain text, short lines, no tables. If a number is a benchmark rather than the rep's own, say so.\n\nDATA:\n${JSON.stringify(ctx)}`, { onText: ({ text }) => out.textContent = text });
+  } catch (e) { out.textContent = e.text || sampleErr(e); }
+  btn.disabled = false;
+}
+function sampleErr(e) { return ({ not_granted: "Claude isn't allowed for this page. Allow it from the page's permissions to use this.", rate_limited: "Too many requests right now. Wait a minute and try again.", cancelled: "Stopped." })[e?.code] || ("Claude couldn't answer: " + (e?.message || e?.code || "unknown error")); }
+
+function viewPowerHour() {
+  const v = el("div", { class: "view" });
+  const cat = lsGet("phCat") || "All";
+  v.append(head("Daily Power Hour", "Hit list", "Open SDR-sourced opportunities from the last 45 days, ranked by engagement and intent, with the next best action for each."));
+  const blk = sfBlock("hitList", "the hit list");
+  const sigIdx = signalIndex();
+  const rows = filterRep(S.sf.hitList || []).map(o => ({ ...o, ...scoreOpp(o, sigIdx.get(normCo(o.account))) }));
+  const counts = { All: rows.length, "High intent": rows.filter(r => r.cats.includes("High intent")).length, Stalled: rows.filter(r => r.cats.includes("Stalled")).length, "New inbound": rows.filter(r => r.cats.includes("New inbound")).length };
+  v.append(el("div", { class: "tiles" },
+    tile("Call now", fmtN(rows.filter(r => r.nba.k === "call").length), "replies, fresh inbound, intent"),
+    tile("High intent", fmtN(counts["High intent"]), S.signals.length ? srcTag("import", "Signals imported") : [srcTag("missing", "No intent feed"), gapLink("Import")]),
+    tile("Stalled", fmtN(counts.Stalled), "idle " + S.settings.stalledDays + "+ days or overdue task"),
+    tile("New inbound", fmtN(counts["New inbound"]), "last 7 days, from opportunities")
+  ));
+  v.append(el("div", { class: "banner warn" }, el("span", { text: "Inbound leads that haven't converted to an opportunity aren't here yet, and opens and clicks come only from imported signals. Both need new data feeds." }), gapLink("See data sources")));
+  if (blk && !S.sf.hitList) { v.append(blk); return v; }
+  const shown = (cat === "All" ? rows : rows.filter(r => r.cats.includes(cat))).sort((a, b) => b.score - a.score);
+  v.append(el("div", { class: "section" },
+    el("div", { class: "section-head" }, el("div", { class: "chips", role: "group", "aria-label": "Filter" }, Object.keys(counts).map(k => el("button", { type: "button", class: "chip-btn", "aria-pressed": String(k === cat), onclick: () => { lsSet("phCat", k); render(); } }, k + " · " + counts[k]))), freshness("hitList")),
+    shown.length ? table("ph", [
+      { key: "score", label: "Score", num: true, cell: r => el("div", { class: "score" }, el("span", { class: "tnum", text: r.score }), el("span", { class: "score-bar" }, el("i", { style: "width:" + r.score + "%" }))) },
+      { key: "account", label: "Account", cell: r => two(r.account, r.opp) },
+      { key: "rep", label: "Rep" },
+      { key: "cats", label: "Bucket", get: r => r.cats.join(), cell: r => el("div", { class: "chips" }, r.cats.map(c => el("span", { class: "pill " + (c === "Stalled" ? "warn" : c === "High intent" ? "info" : "good"), text: c }))) },
+      { key: "why", label: "Signals", sortable: false, cell: r => el("span", { class: "wrap-text small", style: "display:block", text: r.why.join(" · ") || "No engagement data" }) },
+      { key: "nba", label: "Next best action", get: r => r.nba.a, cell: r => el("div", null, nbaPill(r.nba), el("div", { class: "cell-sub", text: r.nba.r })) },
+      { key: "act", label: "", sortable: false, cell: r => el("button", { class: "btn sm", type: "button", onclick: () => draftFor(r) }, "Draft follow-up") }
+    ], shown, { sort: "score" }) : el("div", { class: "empty", text: "Nothing in this bucket." })));
+  return v;
+}
+function draftFor(r) {
+  S.fu.prefill = { account: r.account, contact: r.contact || "", lastType: r.lastReplied && daysAgo(r.lastReplied) <= 14 ? "Email reply" : r.idle >= S.settings.atRiskDays ? "Gone quiet" : r.cats?.includes("New inbound") ? "Inbound form fill" : "No response to sequence", notes: [r.opp && "Opportunity: " + r.opp, r.stage && "Stage: " + r.stage, r.seq && "Last sequence: " + r.seq, r.idle != null && "Days since activity: " + r.idle, r.why?.length && "Signals: " + r.why.join("; ")].filter(Boolean).join("\n") };
+  location.hash = "follow-ups";
+}
+
+function viewAtRisk() {
+  const v = el("div", { class: "view" }); const st = S.settings;
+  const inp = el("input", { class: "inp n", id: "riskDays", type: "number", min: 7, max: 120, value: st.atRiskDays, onchange: (e) => { const d = clamp(parseInt(e.target.value, 10) || 14, 7, 120); S.settings.atRiskDays = d; dbSet("config/settings", { ...S.settings }); render(); } });
+  v.append(head("At-risk", "Gone quiet", "Open SDR-sourced opportunities with no logged activity for longer than your threshold.", el("div", { class: "field" }, el("label", { for: "riskDays", text: "No activity for more than (days)" }), inp)));
+  const blk = sfBlock("atRisk", "at-risk opportunities");
+  if (blk && !S.sf.atRisk) { v.append(blk); return v; }
+  const rows = filterRep(S.sf.atRisk || []).filter(o => (o.idle ?? 0) > st.atRiskDays).map(o => ({ ...o, nba: nextAction(o, { rep: daysAgo(o.lastReplied), eng: null, age: daysAgo(o.created), inbound: isInbound(o), sig: null }) }));
+  const byRep = {}; rows.forEach(r => byRep[r.rep] = (byRep[r.rep] || 0) + 1);
+  const worst = Object.entries(byRep).sort((a, b) => b[1] - a[1])[0];
+  v.append(el("div", { class: "tiles" },
+    tile("Opportunities at risk", fmtN(rows.length), "idle more than " + st.atRiskDays + " days"),
+    tile("Pipeline at risk", fmtUsd(sum(rows, r => r.pipe)), srcTag("live", "Salesforce")),
+    tile("Idle 30+ days", fmtN(rows.filter(r => r.idle >= 30).length), "candidates to recycle or close"),
+    tile("Most at risk", worst ? worst[0] : "—", worst ? worst[1] + " opportunities" : "")
+  ));
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Re-engage list" }), freshness("atRisk")),
+    rows.length ? table("risk", [
+      { key: "account", label: "Account", cell: r => two(r.account, r.opp) },
+      { key: "rep", label: "SDR" }, { key: "owner", label: "AE" }, { key: "stage", label: "Stage" },
+      { key: "idle", label: "Days idle", num: true, cell: r => el("span", { class: "pill " + (r.idle >= 30 ? "crit" : "warn"), text: r.idle + "d" }) },
+      { key: "lastAct", label: "Last activity", cell: r => fmtDay(r.lastAct) },
+      { key: "seq", label: "Last sequence", cell: r => r.seq ? el("span", { class: "wrap-text small", style: "display:block", text: r.seq }) : "—" },
+      { key: "pipe", label: "Pipeline", num: true, cell: r => fmtUsd(r.pipe) },
+      { key: "nba", label: "Next action", get: r => r.nba.a, cell: r => nbaPill(r.nba) },
+      { key: "act", label: "", sortable: false, cell: r => el("button", { class: "btn sm", type: "button", onclick: () => draftFor(r) }, "Draft") }
+    ], rows, { sort: "idle" }) : el("div", { class: "empty", text: "Nothing has been idle longer than " + st.atRiskDays + " days." })));
+  return v;
+}
+
+function viewSequences() {
+  const v = el("div", { class: "view" });
+  v.append(head("Sequence performance", "What's producing, what's underused", "Opportunities whose last Outreach touch was each sequence over the last 180 days. Outreach send, open and reply stats join in when imported."));
+  const blk = sfBlock("seqRep", "sequence attribution");
+  if (blk && !S.sf.seqRep && !S.seqStats.length) { v.append(blk); return v; }
+  const a = seqAgg();
+  const cnt = (k) => a.list.filter(x => x.cls.label === k).length;
+  v.append(el("div", { class: "tiles" },
+    tile("Sequences with pipeline", fmtN(a.list.filter(x => x.created > 0).length), fmtN(a.totC) + " attributed opps"),
+    tile("Team win rate to date", fmtPct(a.teamWR, 1), "won ÷ created, includes still-open"),
+    tile("Staples", fmtN(cnt("Staple")), el("span", { class: "pill good", text: "keep always-on" })),
+    tile("Underused", fmtN(cnt("Underused")), el("span", { class: "pill info", text: "roll out wider" })),
+    tile("Low yield", fmtN(cnt("Low yield")), el("span", { class: "pill crit", text: "review targeting" })),
+    tile("Outreach stats", S.seqStats.length ? fmtN(S.seqStats.length) + " seqs" : "—", S.seqStats.length ? srcTag("import", "Imported") : [srcTag("missing", "No feed"), gapLink("Import")])
+  ));
+  const hasStats = S.seqStats.length > 0;
+  const rate = (s, k) => { if (!s) return null; const d = num(s.delivered) || num(s.prospects); const x = num(s[k]); return d && x != null ? x / d : num(s[k + "_rate"]); };
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "All sequences" }), freshness("seqRep")),
+    a.list.length ? table("seq", [
+      { key: "seq", label: "Sequence", cell: x => el("span", { class: "wrap-text", style: "display:block;font-weight:600", text: x.seq }) },
+      { key: "cls", label: "Verdict", get: x => x.cls.label, cell: x => el("span", { class: "pill " + x.cls.k, title: x.cls.tip, text: x.cls.label }) },
+      { key: "created", label: "Opps", num: true }, { key: "won", label: "Won", num: true },
+      { key: "wr", label: "Win rate", num: true, cell: x => fmtPct(x.wr) },
+      { key: "nReps", label: "Reps using", num: true },
+      { key: "pipe", label: "Pipeline", num: true, cell: x => fmtUsd(x.pipe) },
+      { key: "last", label: "Last opp", cell: x => fmtDay(x.last) },
+      hasStats ? { key: "reply", label: "Reply rate", num: true, get: x => rate(x.stat, "replied"), cell: x => fmtPct(rate(x.stat, "replied"), 1) } : null,
+      hasStats ? { key: "mtg", label: "Meeting rate", num: true, get: x => rate(x.stat, "meetings"), cell: x => fmtPct(rate(x.stat, "meetings"), 1) } : null,
+      { key: "add", label: "", sortable: false, cell: x => el("button", { class: "btn sm", type: "button", onclick: () => addPlayFromSeq(x) }, "Add to strategy") }
+    ].filter(Boolean), a.list, { sort: "created" }) : el("div", { class: "empty", text: "No sequence data yet." })));
+  return v;
+}
+function addPlayFromSeq(x) {
+  const motion = /inbound|\bib\b|contact us/i.test(x.seq) ? "Inbound" : /webinar|summit|event|day|exchange/i.test(x.seq) ? "Event" : /cross|upsell|ultradns/i.test(x.seq) ? "Cross-sell" : /closed lost|win.?back|lost/i.test(x.seq) ? "Win-back" : "Outbound";
+  const months = 6; const perMonth = Math.round((x.created / months) * 10) / 10;
+  savePlay({ name: x.seq.replace(/^\[[^\]]+\]\s*-?\s*/, "").slice(0, 80) || x.seq, motion, sequences: x.seq, cadence: motion === "Event" ? "Event-driven" : "Always-on", status: x.cls.label === "Staple" ? "Staple" : x.cls.label === "Low yield" ? "Retire" : "Pilot", expected: perMonth, owner: "", region: (x.seq.match(/\b(AMS|EMEA|APJ)\b/) || [""])[0], notes: `${x.created} opps / ${x.won} won in 180 days across ${x.nReps} reps.` });
+  toast("Added to the strategy sheet");
+}
+async function savePlay(p, id) {
+  const pid = id || ("p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+  const ok = await dbSet("strategy/" + pid, { ...p, order: p.order ?? Date.now(), updatedAt: new Date().toISOString() });
+  return ok;
+}
+
+function viewStrategy() {
+  const v = el("div", { class: "view" });
+  v.append(head("Campaign strategy sheet", "The staple plays that hit the number", "Every always-on and recurring play the team runs, what each should yield, and whether together they cover the meeting target."));
+  const target = S.settings.teamMonthlyMeetingTarget || sum(teamReps(), n => repCfg(n).mtgGoal * repCfg(n).ramp);
+  const live = S.strategy.filter(p => p.status === "Staple" || p.status === "Pilot");
+  const covered = sum(live, p => num(p.expected));
+  const gap = target - covered;
+  const byMotion = MOTIONS.map(m => [m, sum(live.filter(p => p.motion === m), p => num(p.expected))]).filter(x => x[1] > 0);
+  const motionColor = { Inbound: "var(--accent)", Outbound: "var(--ink)", Event: "var(--cyan)", "Cross-sell": "var(--good)", "Win-back": "var(--warn)", Partner: "var(--ink-3)" };
+  v.append(el("div", { class: "tiles" },
+    tile("Monthly meeting target", fmtN(target), S.settings.teamMonthlyMeetingTarget ? "set in Goals" : "sum of rep goals"),
+    tile("Covered by plays", fmtN(covered, 1), fmtN(live.length) + " staple + pilot plays"),
+    tile("Gap", gap > 0 ? fmtN(gap, 1) : "Covered", el("span", { class: "pill " + (gap > target * 0.2 ? "crit" : gap > 0 ? "warn" : "good"), text: gap > 0 ? fmtPct(target ? gap / target : 0) + " of target unplanned" : "Plan covers the target" })),
+    tile("Mix by motion", byMotion.length ? el("div", { class: "mix", style: "margin-top:8px", role: "img", "aria-label": byMotion.map(([m, x]) => m + " " + fmtN(x, 1)).join(", ") }, byMotion.map(([m, x]) => el("i", { style: "width:" + (x / covered * 100) + "%;background:" + motionColor[m], title: m + ": " + fmtN(x, 1) + "/mo" }))) : "—", byMotion.map(([m, x]) => el("span", { class: "small", text: m + " " + fmtN(x, 1) })))
+  ));
+  const tools = el("div", { class: "row" },
+    el("button", { class: "btn primary", type: "button", onclick: () => savePlay({ name: "New play", motion: "Outbound", cadence: "Always-on", status: "Pilot", expected: 0 }) }, "Add play"),
+    S.sample ? el("button", { class: "btn", type: "button", onclick: (e) => proposeStaples(e.currentTarget) }, "Suggest staples with Claude") : null,
+    el("button", { class: "btn", type: "button", onclick: (e) => copyText(strategyMarkdown(target, covered), e.currentTarget) }, "Copy as Markdown"));
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Plays" }), tools),
+    S.strategy.length ? playTable() : el("div", { class: "empty" }, el("strong", { text: "No plays yet." }), S.db ? "Add one here, use Add to strategy on the Sequences tab, or let Claude suggest staples from your sequence data." : "Open this page in claude.ai to keep a shared strategy sheet.")));
+  if (S.proposals) v.append(proposalPanel());
+  return v;
+}
+function playTable() {
+  const inpFor = (p, k, type = "text", w) => el("input", { class: "inp" + (type === "number" ? " n" : ""), type, value: p[k] ?? "", style: w ? "min-width:" + w : null, "aria-label": k, onchange: (e) => dbSet("strategy/" + p._id, { [k]: type === "number" ? num(e.target.value) || 0 : e.target.value }, true) });
+  const selFor = (p, k, opts) => el("select", { class: "inp", "aria-label": k, onchange: (e) => dbSet("strategy/" + p._id, { [k]: e.target.value }, true) }, opts.map(o => el("option", { value: o, selected: p[k] === o ? true : null }, o)));
+  return table("plays", [
+    { key: "name", label: "Play", cell: p => inpFor(p, "name", "text", "180px") },
+    { key: "motion", label: "Motion", cell: p => selFor(p, "motion", MOTIONS) },
+    { key: "sequences", label: "Sequence(s)", cell: p => inpFor(p, "sequences", "text", "200px") },
+    { key: "region", label: "Region / segment", cell: p => inpFor(p, "region", "text", "110px") },
+    { key: "cadence", label: "Cadence", cell: p => selFor(p, "cadence", CADENCES) },
+    { key: "owner", label: "Owner", cell: p => inpFor(p, "owner", "text", "110px") },
+    { key: "expected", label: "Mtgs / mo", num: true, get: p => num(p.expected), cell: p => inpFor(p, "expected", "number") },
+    { key: "status", label: "Status", cell: p => selFor(p, "status", PLAY_STATUS) },
+    { key: "notes", label: "Notes", cell: p => inpFor(p, "notes", "text", "200px") },
+    { key: "del", label: "", sortable: false, cell: p => el("button", { class: "btn sm", type: "button", "aria-label": "Remove " + p.name, onclick: () => dbDel("strategy/" + p._id) }, "Remove") }
+  ], S.strategy, { sort: null });
+}
+function strategyMarkdown(target, covered) {
+  const lines = ["# SDR campaign strategy", "", `Monthly meeting target: ${fmtN(target)} · covered by staple + pilot plays: ${fmtN(covered, 1)}`, "", "| Play | Motion | Sequence(s) | Region | Cadence | Owner | Mtgs/mo | Status | Notes |", "|---|---|---|---|---|---|---|---|---|"];
+  S.strategy.forEach(p => lines.push(`| ${[p.name, p.motion, p.sequences, p.region, p.cadence, p.owner, p.expected, p.status, p.notes].map(x => String(x ?? "").replace(/\|/g, "/")).join(" | ")} |`));
+  return lines.join("\n");
+}
+async function proposeStaples(btn) {
+  btn.disabled = true; S.proposals = { busy: true, items: [] }; render();
+  const a = seqAgg();
+  const data = { monthlyMeetingTarget: S.settings.teamMonthlyMeetingTarget || sum(teamReps(), n => repCfg(n).mtgGoal), currentPlays: S.strategy.map(p => ({ name: p.name, motion: p.motion, status: p.status, expected: p.expected })), teamWinRate: a.teamWR, sequences180d: a.list.slice().sort((x, y) => y.created - x.created).slice(0, 40).map(x => ({ sequence: x.seq, opps: x.created, won: x.won, reps: x.nReps, verdict: x.cls.label, lastOpp: x.last, outreach: x.stat ? { prospects: x.stat.prospects, delivered: x.stat.delivered, replied: x.stat.replied, meetings: x.stat.meetings } : null })) };
+  try {
+    const out = await S.sample.json(`You are the SDR performance manager at DigiCert (PKI, certificate lifecycle management, DNS, software/device/document trust, post-quantum readiness). Propose the 6–10 staple plays the SDR team should run every month to hit the meeting target. Base them on which sequences actually produce opportunities; include always-on inbound follow-up, outbound plays by motion, event follow-up, cross-sell and win-back where the data supports them. Don't duplicate current plays. For each give a conservative expected meetings per month derived from the data (opps over 180 days ÷ 6 is a reasonable floor for proven sequences).\nReply with only a JSON array of objects: {"name": string, "motion": one of ${JSON.stringify(MOTIONS)}, "sequences": string, "region": string, "cadence": one of ${JSON.stringify(CADENCES)}, "status": "Staple" or "Pilot", "expected": number, "notes": string (why, citing the numbers)}.\n\nDATA:\n${JSON.stringify(data)}`);
+    S.proposals = { busy: false, items: Array.isArray(out) ? out.filter(x => x && x.name) : [] };
+  } catch (e) { S.proposals = { busy: false, items: [], err: sampleErr(e) }; }
+  btn.disabled = false; render();
+}
+function proposalPanel() {
+  const p = S.proposals;
+  return el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: "Claude's suggested staples" }), el("button", { class: "btn sm", type: "button", onclick: () => { S.proposals = null; render(); } }, "Dismiss")),
+    p.busy ? el("span", { class: "status-line" }, el("i", { class: "dot busy" }), "Reading your sequence data… this can take up to a minute.") : p.err ? el("span", { text: p.err }) :
+      p.items.length ? el("div", { class: "section" }, p.items.map(it => el("div", { class: "row", style: "justify-content:space-between;border-top:1px solid var(--line);padding-top:10px" },
+        el("div", { style: "min-width:0;flex:1 1 320px" }, el("div", { class: "cell-main", text: it.name }), el("div", { class: "cell-sub", text: [it.motion, it.cadence, it.region, (num(it.expected) ?? 0) + " mtgs/mo", it.sequences].filter(Boolean).join(" · ") }), el("div", { class: "small", style: "color:var(--ink-2)", text: it.notes || "" })),
+        el("button", { class: "btn sm", type: "button", onclick: (e) => { savePlay({ name: String(it.name), motion: MOTIONS.includes(it.motion) ? it.motion : "Outbound", sequences: String(it.sequences || ""), region: String(it.region || ""), cadence: CADENCES.includes(it.cadence) ? it.cadence : "Always-on", status: it.status === "Staple" ? "Staple" : "Pilot", expected: num(it.expected) || 0, notes: String(it.notes || ""), owner: "" }); e.currentTarget.disabled = true; e.currentTarget.textContent = "Added"; } }, "Add")))) : el("span", { text: "No suggestions came back. Load sequence data first." }));
+}
+
+/* ---------- Ask Claude ---------- */
+const SUGGESTED = [
+  "Which accounts in my territory have the highest engagement but no meeting booked?",
+  "Summarize the last 3 interactions with [Account Name] so I can write a personalized follow-up.",
+  "Who on the team is furthest behind pace, and what activity would close their gap this week?",
+  "Which sequences should become team-wide staples next quarter?",
+  "Which reps are under-using our best inbound sequence?",
+  "Which stalled opportunities have the most pipeline and who owns them?"
+];
+function viewAsk() {
+  const v = el("div", { class: "view" });
+  v.append(head("Conversational insights", "Ask Claude about your team", "Claude reads this dashboard's numbers and can run new Salesforce queries for you. Each Salesforce lookup takes 15–60 seconds."));
+  if (!S.sample) { v.append(el("div", { class: "empty" }, el("strong", { text: "Open this page in claude.ai to ask questions." }), "Questions use your own Claude account and your own Salesforce access.")); return v; }
+  const log = el("div", { class: "chat", id: "chatLog" });
+  S.chat.forEach(m => log.append(el("div", { class: "msg " + (m.role === "user" ? "user" : "bot") }, m.content, m.tools?.length ? el("div", { class: "tools", text: "Looked up: " + m.tools.join(" · ") }) : null)));
+  if (!S.chat.length) log.append(el("div", { class: "section" }, el("div", { class: "lbl", text: "Try one of these" }), el("div", { class: "chips" }, SUGGESTED.map(q => el("button", { type: "button", class: "chip-btn", onclick: () => { $("askBox").value = q; $("askBox").focus(); } }, q)))));
+  const box = el("textarea", { class: "inp", id: "askBox", placeholder: "Ask about pace, accounts, sequences or a specific rep…", "aria-label": "Question", onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); } } });
+  const stop = el("button", { class: "btn", type: "button", id: "askStop", hidden: !S.chatBusy, onclick: () => S.chatCtl?.abort() }, "Stop");
+  v.append(log, el("div", { class: "composer" }, box, el("button", { class: "btn primary", type: "button", id: "askBtn", disabled: S.chatBusy ? true : null, onclick: ask }, "Ask"), stop));
+  if (S.chat.length) v.append(el("div", { class: "row" }, el("button", { class: "btn sm", type: "button", onclick: () => { S.chat = []; render(); } }, "Clear conversation")));
+  return v;
+}
+function dashContext() {
+  const pr = paceRows(S.period); const a = seqAgg(); const sig = signalIndex();
+  const hit = (S.sf.hitList || []).map(o => ({ ...o, ...scoreOpp(o, sig.get(normCo(o.account))) })).sort((x, y) => y.score - x.score).slice(0, 25);
+  return {
+    today: iso(today0()), period: S.period, periodLabel: periodClock(S.period).label, repFilter: S.rep || "whole team",
+    meetingsSource: "Per rep: Outreach import where imported, otherwise SDR-sourced opportunities as a proxy (Salesforce MEETING_DATE is not populated)",
+    pace: pr.map(r => ({ rep: r.name, goal: r.goal, actual: r.actual, pace: r.pace && +r.pace.toFixed(2), status: r.status.label, needPerDay: +r.perDay.toFixed(2), dialsPerDay: Math.round(r.dialsDay), emailsPerDay: Math.round(r.emailsDay), rates: r.rt.basis, pipeline: Math.round(r.pipe) })),
+    topHitList: hit.map(o => ({ account: o.account, opp: o.opp, rep: o.rep, score: o.score, buckets: o.cats, signals: o.why, nextAction: o.nba.a, stage: o.stage, idleDays: o.idle })),
+    sequences: a.list.slice(0, 25).map(x => ({ seq: x.seq, opps: x.created, won: x.won, reps: x.nReps, verdict: x.cls.label })),
+    strategyPlays: S.strategy.map(p => ({ name: p.name, motion: p.motion, status: p.status, expected: p.expected })),
+    dataGaps: ["No Outreach activity feed (dials, connects, emails) unless imported: " + (S.activity.length ? "imported " + S.activity.length + " rows" : "none imported"), "No email open/click or intent data unless imported: " + (S.signals.length ? S.signals.length + " signals imported" : "none"), "Salesforce space has no Task, Event or Lead tables, so call notes and email bodies are not available", "Gong call summaries are not connected to this page"]
+  };
+}
+const ASK_RULES = `You are the SDR performance manager's analyst at DigiCert. Answer the manager's question using the DASHBOARD data first; call query_salesforce when you need records the dashboard does not hold (a specific account's history, a different time window, a breakdown). Keep each Salesforce question precise and self-contained; name tables and fields: sf_opportunity (BDR_REP_LOOKUP = SDR user id → join sf_user.NAMEX for the name; CREATEDDATE; STAGENAME; ISWON; ISCLOSED; AMOUNT_USD; LEADSOURCE; LEAD_SOURCE_TYPE; LASTACTIVITYDATE; DAYS_SINCE_LAST_ACTIVITY; HASOPENACTIVITY; HASOVERDUETASK; outreach_last_touch_sequence_c; outreach_last_touch_contact_c; mkto_si_last_sales_engagement_c; mkto_si_sales_last_replied_c; mkto_si_last_activity_by_sales_c), sf_account, sf_contact, sf_user, sf_opportunityhistory (stage changes over time). Always exclude deleted and test opportunities. "Engagement" means recent replies, recent sales engagement, intent signals and open activity. "No meeting booked" should be approximated as no SDR-sourced opportunity yet or opportunity still in an early stage, and say that you approximated it. For "last interactions" questions, use opportunity history, last activity dates, last sequence, last replied and last engagement fields, and say plainly that call notes and email bodies need the Gong and Salesforce Task feeds. Be concise: lead with the answer, then a short list. Name the numbers you used.`;
+async function ask() {
+  const box = $("askBox"); const q = box?.value.trim(); if (!q || S.chatBusy) return;
+  S.chat.push({ role: "user", content: q }); S.chatBusy = true; render();
+  const bot = { role: "assistant", content: "Thinking…", tools: [] }; S.chat.push(bot); render();
+  const ctl = S.chatCtl = new AbortController();
+  const turns = [{ role: "user", content: ASK_RULES + "\n\nDASHBOARD:\n" + JSON.stringify(dashContext()).slice(0, 60000) }, ...S.chat.slice(0, -1).filter(m => m.content !== "Thinking…").slice(-10).map(m => ({ role: m.role, content: m.content }))];
+  const lim = await S.sample.limits().catch(() => null);
+  const tools = lim?.tools && S.mcp ? [{
+    name: "query_salesforce",
+    description: "Ask the DigiCert Finance Salesforce Analytics space a natural-language question. It writes SQL over Salesforce opportunities, accounts, contacts, users and opportunity history and returns columns, up to 60 rows and a short summary. Takes 15–60 seconds.",
+    inputSchema: { type: "object", properties: { question: { type: "string", description: "A precise, self-contained question naming filters, columns and limits." } }, required: ["question"] },
+    execute: async (input, ctx) => {
+      const question = String(input?.question || "").slice(0, 2000); bot.tools.push(question.slice(0, 90) + (question.length > 90 ? "…" : "")); render();
+      const r = await sfAsk(question, { signal: ctx?.signal });
+      return { columns: r.columns, rows: r.rows.slice(0, 60), totalRows: r.total, summary: r.text.slice(0, 1500) };
+    }
+  }] : undefined;
+  try {
+    const { text } = await S.sample(turns, { cache: false, signal: ctl.signal, tools, onText: ({ text }) => { bot.content = text; const log = $("chatLog"); if (log?.lastElementChild) log.lastElementChild.firstChild.textContent = text; } });
+    bot.content = text;
+  } catch (e) { bot.content = e.text || sampleErr(e); }
+  S.chatBusy = false; render();
+  setTimeout(() => $("askBox")?.focus(), 0);
+}
+
+/* ---------- Follow-ups ---------- */
+const LAST_TYPES = ["Email reply", "Connected call", "Voicemail left", "No response to sequence", "Inbound form fill", "Meeting no-show", "Event / webinar attended", "Gone quiet"];
+const CHANNELS = ["Email", "LinkedIn message", "Video script (60s)", "Voicemail script", "Call opener"];
+function viewFollowups() {
+  const v = el("div", { class: "view" });
+  v.append(head("Workflow", "Follow-up writer", "Write the next touch from the context of the last interaction. Pull account context from Salesforce, or paste your own notes."));
+  const pre = S.fu.prefill || lsGet("fuDraft") || {}; S.fu.prefill = null;
+  const f = (id, label, node) => el("div", { class: "field" }, el("label", { for: id, text: label }), node);
+  const inp = (id, val, ph) => el("input", { class: "inp", id, value: val || "", placeholder: ph || "" });
+  const sel = (id, opts, val) => el("select", { class: "inp", id }, opts.map(o => el("option", { value: o, selected: o === val ? true : null }, o)));
+  const form = el("form", { class: "panel", onsubmit: (e) => { e.preventDefault(); genFollowup(); }, oninput: () => saveLater("fu", () => lsSet("fuDraft", readFu()), 400) },
+    el("div", { class: "form-grid" },
+      f("fuAccount", "Account", inp("fuAccount", pre.account, "e.g. Acme Health")),
+      f("fuContact", "Contact and title", inp("fuContact", pre.contact, "e.g. Dana Ruiz, Director of IT Security")),
+      f("fuType", "Last interaction", sel("fuType", LAST_TYPES, pre.lastType || "No response to sequence")),
+      f("fuChannel", "Channel", sel("fuChannel", CHANNELS, pre.channel || "Email")),
+      f("fuProduct", "Product angle", sel("fuProduct", PRODUCTS, pre.product || PRODUCTS[0])),
+      f("fuTone", "Tone", sel("fuTone", ["Direct", "Warm", "Consultative", "Brief"], pre.tone || "Direct"))),
+    f("fuNotes", "What happened last time (notes, pain, objections, signals)", el("textarea", { class: "inp", id: "fuNotes", placeholder: "e.g. Said renewals are manual and they had an outage from an expired cert in March. Asked to reconnect after budget planning." }, pre.notes || "")),
+    el("div", { class: "row" },
+      el("button", { class: "btn primary", type: "submit", disabled: S.fu.busy ? true : null }, S.sample ? "Write follow-ups" : "Fill template"),
+      S.mcp ? el("button", { class: "btn", type: "button", onclick: (e) => pullContext(e.currentTarget) }, "Pull Salesforce context") : null,
+      el("span", { class: "status-line", id: "fuStatus" })));
+  v.append(form);
+  const out = el("div", { class: "section", id: "fuOut" }); v.append(out); paintFu(out);
+  return v;
+}
+function readFu() { const g = (id) => $(id)?.value || ""; return { account: g("fuAccount"), contact: g("fuContact"), lastType: g("fuType"), channel: g("fuChannel"), product: g("fuProduct"), tone: g("fuTone"), notes: g("fuNotes") }; }
+async function pullContext(btn) {
+  const d = readFu(); if (!d.account) { toast("Enter an account first"); return; }
+  btn.disabled = true; const stat = $("fuStatus");
+  try {
+    const r = await sfAsk(`For the account whose name is like '${d.account.replace(/'/g, "")}', list up to 8 opportunities (exclude deleted and test) ordered by CREATEDDATE desc with columns: opportunity, stage, created_day, close_date, owner (owner name), sdr (BDR_REP_LOOKUP user name), lead_source, last_activity_date, days_since_activity, last_sequence (outreach_last_touch_sequence_c), last_touch_contact (outreach_last_touch_contact_c), last_replied (mkto_si_sales_last_replied_c), last_sales_engagement (mkto_si_last_sales_engagement_c), product_or_type, amount_usd.`, { onStage: (s) => stat.replaceChildren(el("i", { class: "dot busy" }), s) });
+    const lines = r.rows.slice(0, 8).map(x => Object.entries(x).filter(([, v]) => v != null && v !== "").map(([k, v]) => k + ": " + v).join("; "));
+    const notes = $("fuNotes"); notes.value = (notes.value ? notes.value.trim() + "\n\n" : "") + "Salesforce context:\n" + (lines.length ? lines.join("\n") : "No opportunities found for that name.");
+    if (!$("fuContact").value && r.rows[0]?.last_touch_contact) $("fuContact").value = r.rows[0].last_touch_contact;
+    lsSet("fuDraft", readFu()); stat.replaceChildren(srcTag("live", "Salesforce"), " context added");
+  } catch (e) { stat.textContent = sfErrorCopy(e); }
+  btn.disabled = false;
+}
+async function genFollowup() {
+  const d = readFu(); lsSet("fuDraft", d);
+  if (!S.sample) { S.fu.out = { variants: fallbackTemplates(d), fallback: true }; paintFu($("fuOut")); return; }
+  S.fu.busy = true; S.fu.out = { busy: true }; paintFu($("fuOut"));
+  try {
+    const out = await S.sample.json(`Write two follow-up variants for a DigiCert SDR. Channel: ${d.channel}. Tone: ${d.tone}. Product angle: ${d.product}. Last interaction: ${d.lastType}. Account: ${d.account || "(unknown)"}. Contact: ${d.contact || "(unknown)"}.\nContext and notes:\n${d.notes.slice(0, 6000) || "(none)"}\n\nRules: reference something specific from the context in the first line; one clear ask (a 15-minute call with two proposed times, or a yes/no question); under 110 words for email, under 60 for LinkedIn, ~140 spoken words for video, ~25 seconds for voicemail; no buzzwords, no "just checking in", no fake familiarity. Variant A is the safe play; Variant B takes a sharper angle (a relevant risk such as certificate outages, 47-day TLS validity, post-quantum migration, or tool sprawl, whichever fits the context).\nReply with only JSON: {"variants":[{"label":"A · …","subject":"…(email only, else empty)","body":"…"}],"why":"one sentence on the angle chosen"}`);
+    S.fu.out = { variants: Array.isArray(out?.variants) ? out.variants : [], why: out?.why };
+  } catch (e) { S.fu.out = { variants: fallbackTemplates(d), fallback: true, err: sampleErr(e) }; }
+  S.fu.busy = false; paintFu($("fuOut"));
+}
+function fallbackTemplates(d) {
+  const first = (d.contact || "there").split(/[ ,]/)[0] || "there"; const acct = d.account || "your team"; const prod = d.product;
+  const open = { "Email reply": `Thanks for getting back to me.`, "Connected call": `Good speaking earlier.`, "Voicemail left": `I left you a quick voicemail.`, "No response to sequence": `I've reached out a few times, so I'll keep this short.`, "Inbound form fill": `Thanks for reaching out to DigiCert.`, "Meeting no-show": `Sorry we missed each other today.`, "Event / webinar attended": `Thanks for joining our session.`, "Gone quiet": `It's been a few weeks since we last spoke.` }[d.lastType] || "";
+  const ask = `Would 15 minutes on Tuesday or Thursday work to see if ${prod} fits ${acct}?`;
+  return [
+    { label: "A · Direct", subject: `${acct} + ${prod}`, body: `Hi ${first},\n\n${open} Teams like ${acct} usually come to us when certificate renewals are still manual and an expiry turns into an outage.\n\n${ask}\n\nBest,\n[Your name]` },
+    { label: "B · Risk angle", subject: `Shorter certificate lifetimes at ${acct}`, body: `Hi ${first},\n\n${open} Public TLS certificate validity is dropping in stages to 47 days, which multiplies renewals for any team still doing them by hand.\n\nI can show how ${acct} would automate that with ${prod}. Worth a 15-minute look this week?\n\n[Your name]` }
+  ];
+}
+function paintFu(out) {
+  if (!out) return; const o = S.fu.out; out.replaceChildren();
+  if (!o) return;
+  if (o.busy) { out.append(el("span", { class: "status-line" }, el("i", { class: "dot busy" }), "Writing… usually 10–30 seconds.")); return; }
+  out.append(el("div", { class: "section-head" }, el("h2", { text: o.fallback ? "Templates" : "Drafts" }), o.fallback ? el("span", { class: "small muted", text: o.err || "Fill-in templates. Open in claude.ai for drafts written from your notes." }) : o.why ? el("span", { class: "small muted", text: o.why }) : null));
+  out.append(el("div", { class: "grid-2" }, (o.variants || []).map(x => { const full = (x.subject ? "Subject: " + x.subject + "\n\n" : "") + (x.body || ""); return el("div", { class: "variant" }, el("div", { class: "row", style: "justify-content:space-between" }, el("strong", { text: x.label || "Draft" }), el("button", { class: "btn sm", type: "button", onclick: (e) => copyText(full, e.currentTarget) }, "Copy")), x.subject ? el("div", { class: "small muted", text: "Subject: " + x.subject }) : null, el("pre", { text: x.body || "" })); })));
+}
+
+/* ---------- Goals ---------- */
+function viewGoals() {
+  const v = el("div", { class: "view" }); const st = S.settings;
+  v.append(head("Goals & setup", "Targets, team and benchmarks", "Goals drive pace and activity math. Benchmarks are used for any rep without enough imported Outreach activity to compute their own rates."));
+  if (!S.db) v.append(el("div", { class: "banner warn", text: "Changes can't be saved in this view. Open the page in claude.ai to edit goals." }));
+  const save = () => saveLater("settings", () => dbSet("config/settings", { ...S.settings }));
+  const numField = (id, label, get, set, step = 1, pct) => el("div", { class: "field" }, el("label", { for: id, text: label }), el("input", { class: "inp", id, type: "number", step, value: pct ? +(get() * 100).toFixed(2) : get(), onchange: (e) => { const n = num(e.target.value); if (n == null) return; set(pct ? n / 100 : n); save(); render(); } }));
+  v.append(el("div", { class: "panel" }, el("h2", { text: "Team settings" }), el("div", { class: "form-grid" },
+    numField("gMtg", "Default monthly meeting goal per rep", () => st.defaultMonthlyMeetingGoal, x => st.defaultMonthlyMeetingGoal = x),
+    numField("gDial", "Default weekly dial goal", () => st.defaultWeeklyDialGoal, x => st.defaultWeeklyDialGoal = x, 10),
+    numField("gEmail", "Default weekly email goal", () => st.defaultWeeklyEmailGoal, x => st.defaultWeeklyEmailGoal = x, 10),
+    numField("gTeam", "Team monthly meeting target (0 = sum of reps)", () => st.teamMonthlyMeetingTarget, x => st.teamMonthlyMeetingTarget = x),
+    numField("gRisk", "At-risk after (days idle)", () => st.atRiskDays, x => st.atRiskDays = clamp(x, 7, 120)),
+    numField("gStall", "Stalled after (days idle)", () => st.stalledDays, x => st.stalledDays = clamp(x, 2, 60)),
+    numField("gMix", "Share of meetings from phone (%)", () => st.channelMix, x => st.channelMix = clamp(x, 0.05, 0.95), 5, true),
+    el("div", { class: "field" }, el("label", { for: "gFy", text: "Fiscal year starts" }), el("select", { class: "inp", id: "gFy", onchange: (e) => { st.fyStartMonth = +e.target.value; save(); render(); } }, Array.from({ length: 12 }, (_, i) => el("option", { value: i + 1, selected: st.fyStartMonth === i + 1 ? true : null }, new Date(2026, i, 1).toLocaleDateString("en-US", { month: "long" })))))
+  ), el("h2", { text: "Benchmarks" }), el("div", { class: "form-grid" },
+    numField("bCr", "Dial → connect (%)", () => st.bench.connectRate, x => st.bench.connectRate = clamp(x, 0.005, 0.9), 0.5, true),
+    numField("bC2m", "Connect → meeting (%)", () => st.bench.connectToMeeting, x => st.bench.connectToMeeting = clamp(x, 0.005, 0.9), 1, true),
+    numField("bRr", "Email → reply (%)", () => st.bench.replyRate, x => st.bench.replyRate = clamp(x, 0.001, 0.9), 0.5, true),
+    numField("bR2m", "Reply → meeting (%)", () => st.bench.replyToMeeting, x => st.bench.replyToMeeting = clamp(x, 0.005, 0.95), 1, true))));
+  const names = repNames();
+  const repField = (n, k, w, step = 1, pct) => { const d = S.repDocs[slug(n)] || {}; const cfg = repCfg(n); const cur = { monthlyMeetingGoal: cfg.mtgGoal, weeklyDialGoal: cfg.dialGoal, weeklyEmailGoal: cfg.emailGoal, ramp: cfg.ramp }[k]; return el("input", { class: "inp n", type: "number", step, "aria-label": k + " for " + n, value: pct ? Math.round(cur * 100) : cur, style: w ? "width:" + w : null, onchange: (e) => { const x = num(e.target.value); if (x == null) return; dbSet("reps/" + slug(n), { ...d, name: n, [k]: pct ? clamp(x / 100, 0, 1.5) : x }); } }); };
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Roster and individual goals" }), el("div", { class: "row" },
+    el("span", { class: "small muted", text: Object.values(S.repDocs).some(d => d.active) ? "Only checked reps count toward team pace." : "No team picked yet, so every rep found in Salesforce counts." }),
+    el("button", { class: "btn sm", type: "button", onclick: addRepPrompt }, "Add rep"))),
+    names.length ? table("roster", [
+      { key: "active", label: "My team", get: n => S.repDocs[slug(n)]?.active ? 1 : 0, cell: n => el("input", { type: "checkbox", "aria-label": "Include " + n, checked: S.repDocs[slug(n)]?.active ? true : null, onchange: (e) => dbSet("reps/" + slug(n), { ...(S.repDocs[slug(n)] || {}), name: n, active: e.target.checked }) }) },
+      { key: "name", label: "Rep", get: n => n, cell: n => n },
+      { key: "region", label: "Region", get: n => S.repDocs[slug(n)]?.region || "", cell: n => el("input", { class: "inp", style: "width:110px", "aria-label": "Region for " + n, value: S.repDocs[slug(n)]?.region || "", onchange: (e) => dbSet("reps/" + slug(n), { ...(S.repDocs[slug(n)] || {}), name: n, region: e.target.value }) }) },
+      { key: "m", label: "Mtgs / mo", num: true, sortable: false, cell: n => repField(n, "monthlyMeetingGoal") },
+      { key: "d", label: "Dials / wk", num: true, sortable: false, cell: n => repField(n, "weeklyDialGoal", null, 10) },
+      { key: "e", label: "Emails / wk", num: true, sortable: false, cell: n => repField(n, "weeklyEmailGoal", null, 10) },
+      { key: "r", label: "Ramp %", num: true, sortable: false, cell: n => repField(n, "ramp", null, 5, true) },
+      { key: "opps", label: "SDR opps, 120d", num: true, get: n => sum((S.sf.repDaily || []).filter(r => r.rep === n), r => r.created), cell: n => fmtN(sum((S.sf.repDaily || []).filter(r => r.rep === n), r => r.created)) }
+    ], names, { sort: "opps" }) : (sfBlock("repDaily", "your SDR roster") || el("div", { class: "empty", text: "No reps yet." }))));
+  return v;
+}
+function addRepPrompt(e) {
+  const btn = e.currentTarget; const box = el("span", { class: "row" }); const i = el("input", { class: "inp", placeholder: "Full name as in Salesforce", style: "width:220px", "aria-label": "New rep name" });
+  box.append(i, el("button", { class: "btn sm primary", type: "button", onclick: () => { const n = i.value.trim(); if (n) dbSet("reps/" + slug(n), { name: n, active: true }); box.remove(); } }, "Save"));
+  btn.after(box); i.focus();
+}
+
+/* ---------- Data sources ---------- */
+const SOURCES = [
+  { key: "sfdc-opps", name: "Salesforce opportunities (SDR-sourced, attribution, activity dates)", status: "live", unlocks: "Pace (as meeting proxy), pipeline, sequence attribution, hit list, at-risk", ask: "Live through the Salesforce MCP connector. Fields used: BDR_REP_LOOKUP, CREATEDDATE, ISWON, AMOUNT_USD/ACV, LEADSOURCE, LEAD_SOURCE_TYPE, LASTACTIVITYDATE, DAYS_SINCE_LAST_ACTIVITY, HASOPENACTIVITY, HASOVERDUETASK, outreach_last_touch_sequence_c, outreach_last_touch_contact_c, mkto_si_last_sales_engagement_c, mkto_si_sales_last_replied_c.", owner: "—" },
+  { key: "outreach-activity", name: "Outreach activity by rep (dials, connects, emails, replies, meetings)", status: "missing", interim: "activity", unlocks: "Dials, emails and connect-rate KPIs, each rep's own conversion rates, true activity math", ask: "Daily or weekly table in lake_prod (or an Outreach MCP connector) with: rep (Outreach user + email + SFDC user id), date, calls_made, calls_connected, call_dispositions, emails_delivered, emails_opened, emails_clicked, emails_replied, meetings_booked (Outreach Meetings), linkedin_tasks_completed. Refresh at least daily.", owner: "Ops (Outreach admin) + BI" },
+  { key: "outreach-sequences", name: "Outreach sequence and step performance", status: "missing", interim: "seqstats", unlocks: "Open, reply and meeting rates per sequence; spot sequences with volume but no pipeline", ask: "Table per sequence (and per step) with: sequence_id, sequence_name, owner, enabled, tags, active_prospects, total_prospects, delivered, opened, clicked, replied, positive_replied, bounced, opted_out, meetings_booked, finished, last_used_at.", owner: "Ops (Outreach admin) + BI" },
+  { key: "meetings", name: "Meetings booked and held", status: "dq", unlocks: "Real meetings-booked pace instead of the opportunity proxy; show-rate and no-show follow-up", ask: "MEETING_DATE and MEETING_HELD_DATE on sf_opportunity are almost never filled. Either enforce them at lead pass, or expose Outreach Meetings / Chili Piper bookings (booked_at, meeting_at, held/no-show, SDR, account, contact) in the space.", owner: "Sales Ops" },
+  { key: "sfdc-activity", name: "Salesforce Task and Event tables", status: "missing", unlocks: "\"Summarize the last 3 interactions\" with real call notes and emails; account-level at-risk", ask: "Add sf_task and sf_event (WhoId, WhatId, AccountId, OwnerId, ActivityDate, Type, Subject, CallDisposition, CallDurationInSeconds, Description, Outreach sequence fields) to the Finance Salesforce Analytics genie space, or a separate SDR space.", owner: "BI (Databricks genie space owner)" },
+  { key: "sfdc-leads", name: "Salesforce Leads and Campaign Members", status: "missing", unlocks: "New inbound leads in the Power Hour before they convert; campaign response to meeting conversion", ask: "Add sf_lead (Status, LeadSource, CreatedDate, OwnerId, ConvertedDate, ConvertedOpportunityId, MQL date, routing fields) and sf_campaignmember (CampaignId, Status, FirstRespondedDate) to the space.", owner: "BI + Marketing Ops" },
+  { key: "intent", name: "Intent and website-visit signals", status: "missing", interim: "signals", unlocks: "High-intent accounts in the hit list, engagement score boost, \"call now\" triggers", ask: "Account-level feed (ZoomInfo intent / 6sense / Bombora / Marketo web activity): account name + SFDC account id, signal type, topic, score, first_seen, last_seen. Daily.", owner: "Marketing Ops + BI" },
+  { key: "gong", name: "Gong call summaries", status: "auth", unlocks: "Interaction summaries and coaching from real calls", ask: "The Gong Call Summaries connector exists in claude.ai but isn't authorized. Each manager signs in from claude.ai Settings → Connectors; then this page can be extended to call it.", owner: "You (sign-in), then Claude to wire it up" },
+  { key: "quota", name: "SDR quota and ramp plan of record", status: "manual", unlocks: "Pace against the official number instead of goals typed into this page", ask: "A table of SDR, period, meeting quota, pipeline quota, ramp %, territory, manager. Until then, set goals on the Goals tab.", owner: "Sales Ops / Comp" },
+  { key: "pipeline-field", name: "Pipeline value on SDR-sourced opportunities", status: "dq", unlocks: "Accurate pipeline per rep and per sequence", ask: "AMOUNT_USD comes back empty on many SDR-sourced opportunities. Confirm which field (ACV, NNACV, Amount) is the SDR pipeline metric of record and that it is populated at creation.", owner: "Sales Ops + BI" }
+];
+const STATUS_META = { live: ["live", "Live"], missing: ["missing", "Needs Ops/BI"], dq: ["manual", "Data quality"], auth: ["import", "Needs your sign-in"], manual: ["manual", "Manual for now"] };
+const IMPORTS = {
+  activity: { title: "Outreach activity", coll: "activity", header: "rep,week_start,dials,connects,emails,replies,meetings_booked", help: "One row per rep per week. Export from Outreach Reports → Activity, grouped by user and week.",
+    map: (r) => { const rep = pick(r, "rep", "user", "owner", "name", "sdr"); const wk = parseDay(pick(r, "week_start", "week", "date", "day")); if (!rep || !wk) return null; const w = iso(weekStart(dayDate(wk))); const n = (...k) => num(pick(r, ...k)); return { id: slug(rep) + "_" + w, doc: { rep: String(rep).trim(), week: w, dials: n("dials", "calls", "calls_made") ?? 0, connects: n("connects", "connected", "calls_connected", "conversations") ?? 0, emails: n("emails", "emails_sent", "emails_delivered", "delivered") ?? 0, replies: n("replies", "emails_replied", "replied") ?? 0, meetings: n("meetings_booked", "meetings", "meetings_set"), held: n("meetings_held", "held") } }; } },
+  seqstats: { title: "Outreach sequence stats", coll: "seqstats", header: "sequence,owner,enabled,prospects,delivered,opened,clicked,replied,meetings", help: "One row per sequence. Export from Outreach Sequences → table view.",
+    map: (r) => { const name = pick(r, "sequence", "sequence_name", "name"); if (!name) return null; const n = (...k) => num(pick(r, ...k)); return { id: slug(name), doc: { name: String(name).trim(), owner: pick(r, "owner") || "", enabled: truthy(pick(r, "enabled", "active")), prospects: n("prospects", "active_prospects", "total_prospects"), delivered: n("delivered", "emails_delivered"), opened: n("opened", "opens"), clicked: n("clicked", "clicks"), replied: n("replied", "replies"), meetings: n("meetings", "meetings_booked") } }; } },
+  signals: { title: "Account signals (intent, web visits, opens, clicks)", coll: "signals", header: "account,type,topic,score,date", help: "One row per account signal. Type is intent, web_visit, email_open, email_click or similar. Score 0–100.",
+    map: (r) => { const acct = pick(r, "account", "company", "account_name", "company_name"); if (!acct) return null; const d = parseDay(pick(r, "date", "last_seen", "signal_date")) || iso(today0()); const type = pick(r, "type", "signal", "signal_type") || "intent"; const topic = pick(r, "topic", "keyword") || ""; return { id: slug(acct + "-" + type + "-" + topic).slice(0, 70) + "_" + d, doc: { account: String(acct).trim(), type: String(type), topic: String(topic), score: num(pick(r, "score", "intent_score")) ?? 50, date: d } }; } }
+};
+function parseCSV(text) {
+  const rows = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < text.length; i++) { const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true; else if (c === "," || c === "\t") { row.push(cur); cur = ""; } else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cur); rows.push(row); row = []; cur = ""; } else cur += c; }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  const clean = rows.filter(r => r.some(x => x.trim()));
+  if (!clean.length) return [];
+  const hdr = clean[0].map(h => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
+  return clean.slice(1).map(r => Object.fromEntries(hdr.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
+function viewSources() {
+  const v = el("div", { class: "view" });
+  const counts = { live: 0, interim: 0, needs: 0 };
+  SOURCES.forEach(s => { if (s.status === "live") counts.live++; else counts.needs++; if (s.interim) counts.interim++; });
+  v.append(head("Data sources", "What's live, what's bridged, what to chase", "Everything this app can do without new feeds is built. The cards below are the remaining asks for Ops and BI, with the exact fields each one needs."));
+  v.append(el("div", { class: "tiles" },
+    tile("Live", fmtN(counts.live), srcTag("live", "Salesforce MCP")),
+    tile("Bridged by CSV import", fmtN(counts.interim), srcTag("import", "until feeds land")),
+    tile("Open asks", fmtN(counts.needs), srcTag("missing", "Ops / BI / sign-in")),
+    tile("Imported rows", fmtN(S.activity.length + S.seqStats.length + S.signals.length), [S.activity.length + " activity", S.seqStats.length + " sequences", S.signals.length + " signals"].join(" · "))
+  ));
+  v.append(el("div", { class: "row" },
+    el("button", { class: "btn primary", type: "button", onclick: (e) => copyText(opsAskMarkdown(), e.currentTarget) }, "Copy Ops/BI request"),
+    S.mcp ? el("button", { class: "btn", type: "button", onclick: (e) => runAudit(e.currentTarget) }, "Run Salesforce field audit") : null));
+  if (S.audit) v.append(auditPanel());
+  v.append(el("div", { class: "section" }, SOURCES.map(srcCard)));
+  v.append(el("h2", { text: "Interim imports" }));
+  v.append(el("div", { class: "grid-2" }, Object.entries(IMPORTS).map(([k, m]) => importCard(k, m))));
+  return v;
+}
+function srcCard(s) {
+  const [cls, label] = STATUS_META[s.status]; const tr = S.sources[s.key] || {};
+  const reqSel = s.status === "live" ? null : el("select", { class: "inp", style: "width:auto", "aria-label": "Request status for " + s.name, onchange: (e) => dbSet("sources/" + s.key, { ...tr, status: e.target.value, updatedAt: new Date().toISOString() }) }, ["Not requested", "Requested", "In progress", "Delivered"].map(o => el("option", { value: o, selected: (tr.status || "Not requested") === o ? true : null }, o)));
+  return el("div", { class: "src-card" },
+    el("div", { style: "min-width:0" }, el("div", { class: "row" }, el("span", { class: "src " + cls }, label), s.interim ? el("span", { class: "src import" }, "CSV bridge") : null), el("h3", { style: "margin-top:6px", text: s.name })),
+    reqSel || el("span", { class: "pill good", text: "Connected" }),
+    el("div", { class: "meta" }, el("div", null, el("b", { text: "Unlocks" }), s.unlocks), el("div", null, el("b", { text: s.status === "live" ? "How" : "The ask" }), s.ask), el("div", null, el("b", { text: "Owner" }), s.owner, tr.updatedAt ? el("div", { class: "small muted", text: (tr.status || "") + " · updated " + fmtDay(parseDay(tr.updatedAt)) }) : null),
+      s.status !== "live" ? el("div", null, el("b", { text: "Notes" }), el("input", { class: "inp", value: tr.notes || "", placeholder: "Ticket, contact, ETA", "aria-label": "Notes for " + s.name, onchange: (e) => dbSet("sources/" + s.key, { ...tr, notes: e.target.value, updatedAt: new Date().toISOString() }) })) : null));
+}
+function opsAskMarkdown() {
+  const lines = ["# SDR Command Center: data requests", "", "The SDR Command Center is built and running on Salesforce MCP. These feeds are what's left to make every metric real.", ""];
+  SOURCES.filter(s => s.status !== "live").forEach((s, i) => { const tr = S.sources[s.key] || {}; lines.push(`## ${i + 1}. ${s.name}`, `- **Status:** ${STATUS_META[s.status][1]}${tr.status ? " · " + tr.status : ""}`, `- **Owner:** ${s.owner}`, `- **Unlocks:** ${s.unlocks}`, `- **Ask:** ${s.ask}`, tr.notes ? `- **Notes:** ${tr.notes}` : "", ""); });
+  return lines.filter(l => l !== "").join("\n").replace(/\n## /g, "\n\n## ");
+}
+async function runAudit(btn) {
+  btn.disabled = true; S.audit = { busy: true, stage: "Starting…" }; render();
+  try {
+    const r = await sfAsk(`For opportunities created in the last 90 days (exclude deleted and test opportunities), return one row with columns named exactly: total_opps, bdr_rep_lookup_filled, meeting_date_filled, meeting_held_date_filled, leadpass_date_filled, outreach_sequence_filled, outreach_contact_filled, last_sales_engagement_filled, last_replied_filled, last_activity_date_filled, amount_usd_filled, and sdr_opps_with_amount (BDR_REP_LOOKUP not null and AMOUNT_USD not null), sdr_opps_with_sequence (BDR_REP_LOOKUP not null and outreach_last_touch_sequence_c not null). Each *_filled is the count where that field is not null.`, { onStage: (s) => { S.audit.stage = s; if (S.view === "sources") { const n = $("auditStage"); if (n) n.textContent = s; } } });
+    S.audit = { row: r.rows[0] || {}, at: Date.now() };
+  } catch (e) { S.audit = { err: sfErrorCopy(e) }; }
+  btn.disabled = false; render();
+}
+function auditPanel() {
+  const a = S.audit;
+  if (a.busy) return el("div", { class: "panel" }, el("span", { class: "status-line" }, el("i", { class: "dot busy" }), el("span", { id: "auditStage", text: a.stage })));
+  if (a.err) return el("div", { class: "banner crit", text: a.err });
+  const r = a.row; const tot = num(pick(r, "total_opps")) || 0; const sdr = num(pick(r, "bdr_rep_lookup_filled")) || 0;
+  const items = [["BDR_REP_LOOKUP (SDR credited)", "bdr_rep_lookup_filled", tot], ["MEETING_DATE", "meeting_date_filled", tot], ["MEETING_HELD_DATE", "meeting_held_date_filled", tot], ["LEADPASS_DATE", "leadpass_date_filled", tot], ["Outreach last-touch sequence", "outreach_sequence_filled", tot], ["Outreach last-touch contact", "outreach_contact_filled", tot], ["Last sales engagement", "last_sales_engagement_filled", tot], ["Last replied", "last_replied_filled", tot], ["Last activity date", "last_activity_date_filled", tot], ["AMOUNT_USD", "amount_usd_filled", tot], ["SDR opps with AMOUNT_USD", "sdr_opps_with_amount", sdr], ["SDR opps with a sequence", "sdr_opps_with_sequence", sdr]];
+  return el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: "Field fill rates · opportunities created in the last 90 days" }), el("span", { class: "status-line" }, srcTag("live", "Salesforce"), fmtN(tot) + " opps · run " + ago(a.at))),
+    table("audit", [{ key: "f", label: "Field", get: x => x[0], cell: x => x[0] }, { key: "n", label: "Filled", num: true, get: x => num(pick(r, x[1])), cell: x => fmtN(num(pick(r, x[1]))) }, { key: "p", label: "Fill rate", num: true, get: x => x[2] ? (num(pick(r, x[1])) || 0) / x[2] : null, cell: x => { const p = x[2] ? (num(pick(r, x[1])) || 0) / x[2] : null; return el("span", { class: "pill " + (p == null ? "" : p >= 0.7 ? "good" : p >= 0.3 ? "warn" : "crit"), text: fmtPct(p, 1) }); } }, { key: "b", label: "Of", sortable: false, cell: x => x[2] === sdr ? "SDR opps" : "all opps" }], items));
+}
+function importCard(key, m) {
+  const n = { activity: S.activity.length, seqstats: S.seqStats.length, signals: S.signals.length }[key];
+  const ta = el("textarea", { class: "inp", id: "imp-" + key, placeholder: m.header + "\n…", "aria-label": m.title + " CSV" });
+  const status = el("div", { class: "small muted" });
+  const file = el("input", { type: "file", accept: ".csv,text/csv,.tsv,text/plain", id: "file-" + key, "aria-label": "Choose CSV for " + m.title, onchange: async (e) => { const f = e.target.files?.[0]; if (f) { ta.value = await f.text(); preview(); } } });
+  function preview() { const rows = parseCSV(ta.value).map(m.map).filter(Boolean); status.textContent = rows.length ? rows.length + " rows ready to import." : "No rows recognized. Check the header row."; return rows; }
+  ta.addEventListener("input", () => saveLater("prev-" + key, preview, 300));
+  const go = el("button", { class: "btn primary sm", type: "button", onclick: async () => {
+    const rows = preview(); if (!rows.length) return; if (!S.db) { toast("Importing needs this page open in claude.ai."); return; }
+    go.disabled = true; let ok = 0;
+    for (const r of rows) { try { await S.db.collection(m.coll).doc(r.id).set({ ...r.doc, importedAt: new Date().toISOString() }); ok++; status.textContent = "Imported " + ok + " of " + rows.length + "…"; } catch (e) { status.textContent = "Stopped after " + ok + ": " + (e?.code === "not_granted" ? "you have view-only access." : e?.message || e?.code); break; } }
+    if (ok === rows.length) { status.textContent = "Imported " + ok + " rows."; ta.value = ""; }
+    go.disabled = false;
+  } }, "Import");
+  const clear = el("button", { class: "btn sm", type: "button", disabled: !n ? true : null, onclick: async () => {
+    if (clear.dataset.armed !== "1") { clear.dataset.armed = "1"; clear.textContent = "Click again to delete " + n + " rows"; return; }
+    clear.disabled = true; const docs = (await S.db.collection(m.coll).get()).docs; for (const d of docs) { try { await S.db.collection(m.coll).doc(d.id).delete(); } catch { break; } } toast("Cleared");
+  } }, "Clear imported");
+  const dl = el("button", { class: "btn sm", type: "button", onclick: async () => { if (S.downloads) { try { await S.downloads.save({ filename: key + "-template.csv", data: m.header + "\n" }); } catch (e) { if (e?.code !== "cancelled") copyText(m.header); } } else copyText(m.header); } }, S.downloads ? "Download template" : "Copy header");
+  return el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: m.title }), el("span", { class: "src " + (n ? "import" : "") }, n ? n + " rows" : "empty")),
+    el("p", { class: "small", style: "margin:0;color:var(--ink-2)", text: m.help }), el("code", { text: m.header }), file, ta, status, el("div", { class: "row" }, go, dl, clear));
+}
+
+/* ============================== router & render ============================== */
+const RENDER = { pace: viewPace, reps: viewReps, "power-hour": viewPowerHour, "at-risk": viewAtRisk, sequences: viewSequences, strategy: viewStrategy, ask: viewAsk, "follow-ups": viewFollowups, goals: viewGoals, sources: viewSources };
+function paintTabs() {
+  const sig = signalIndex();
+  const callNow = (S.sf.hitList || []).filter(o => !S.rep || o.rep === S.rep).filter(o => scoreOpp(o, sig.get(normCo(o.account))).nba.k === "call").length;
+  const risk = (S.sf.atRisk || []).filter(o => (!S.rep || o.rep === S.rep) && (o.idle ?? 0) > S.settings.atRiskDays).length;
+  $("tabs").replaceChildren(...VIEWS.map(([k, l]) => el("a", { class: "tab", href: "#" + k, "aria-current": S.view === k ? "page" : null }, l, k === "power-hour" && callNow ? el("span", { class: "cnt", text: callNow }) : null, k === "at-risk" && risk ? el("span", { class: "cnt", text: risk }) : null)));
+}
+function paintRepFilter() {
+  const sel = $("repFilter"); const names = teamReps(); const cur = S.rep;
+  const want = ["", ...names].join("|"); if (sel.dataset.k === want && sel.value === cur) return;
+  sel.replaceChildren(el("option", { value: "" }, "Whole team"), ...names.map(n => el("option", { value: n }, n))); sel.dataset.k = want; sel.value = names.includes(cur) ? cur : "";
+}
+function bgRender() { if (S.view === "follow-ups" || (S.view === "ask" && $("askBox")?.value)) { paintTabs(); paintRepFilter(); return; } render(); }
+let renderQueued = false;
+function render() {
+  if (renderQueued) return; renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    const app = $("app"); const active = document.activeElement; const keepId = active && app.contains(active) ? active.id : null; const keepVal = keepId ? active.value : null;
+    if (S.view === "follow-ups" && $("fuAccount")) lsSet("fuDraft", readFu());
+    const askVal = $("askBox")?.value;
+    paintTabs(); paintRepFilter();
+    app.replaceChildren((RENDER[S.view] || viewPace)());
+    if (askVal && $("askBox") && !S.chatBusy) $("askBox").value = askVal;
+    if (keepId && $(keepId)) { const n = $(keepId); if (keepVal != null && n.value !== keepVal && n.tagName !== "SELECT") n.value = keepVal; n.focus(); }
+    if (S.view === "ask") { const log = $("chatLog"); log?.lastElementChild?.scrollIntoView({ block: "nearest" }); }
+  });
+}
+function route() { const h = location.hash.replace("#", ""); S.view = RENDER[h] ? h : "pace"; window.scrollTo(0, 0); render(); }
+
+/* ============================== boot ============================== */
+(function boot() {
+  S.period = lsGet("period") || "month"; S.rep = lsGet("rep") || "";
+  $("period").value = S.period;
+  $("period").addEventListener("change", (e) => { S.period = e.target.value; lsSet("period", S.period); render(); });
+  $("repFilter").addEventListener("change", (e) => { S.rep = e.target.value; lsSet("rep", S.rep); render(); });
+  $("refreshBtn").addEventListener("click", () => loadAll(Object.values(S.sfStatus).some(s => s.state === "ok")));
+  window.addEventListener("hashchange", route);
+  loadSfCache(); paintSfState(); route();
+  const use = (n) => (window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null));
+  use("db").then(db => { S.db = db; if (db) subscribe(); render(); });
+  use("sample").then(s => { S.sample = s; render(); });
+  use("downloads").then(d => { S.downloads = d; });
+  use("user").then(u => { S.user = u; });
+  Promise.all([use("mcp"), use("permissions")]).then(async ([mcp, perms]) => {
+    S.mcp = mcp; S.perms = perms; paintSfState(); render();
+    if (!mcp) return;
+    const st = perms ? await perms.state("mcp:" + SF).catch(() => "unavailable") : "prompt";
+    const stale = Object.keys(QUERIES).some(k => { const s = S.sfStatus[k]; return !s || Date.now() - (s.at || 0) > QUERIES[k].ttl; });
+    if (st === "granted" && stale) loadAll(false);
+  });
+})();
+</script>
