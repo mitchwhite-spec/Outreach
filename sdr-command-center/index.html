@@ -216,10 +216,10 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; }
       <div class="mast-ctl">
         <select id="period" aria-label="Period">
           <option value="week">This week</option>
-          <option value="month" selected>This month</option>
-          <option value="quarter">This quarter</option>
+          <option value="month">This month</option>
+          <option value="quarter" selected>This quarter</option>
         </select>
-        <select id="repFilter" aria-label="Rep"><option value="">Whole team</option></select>
+        <select id="repFilter" aria-label="Team, segment or rep"><option value="all">Whole team</option></select>
         <span class="sf-state" id="sfState"><i class="dot"></i><span>Salesforce: not loaded</span></span>
         <button class="btn-band" id="refreshBtn" type="button">Load Salesforce data</button>
       </div>
@@ -240,15 +240,13 @@ const SF_Q = "query_space_01f1d490a74b1beb97a053fe8249ca6b";
 const SF_P = "poll_response_01f1d490a74b1beb97a053fe8249ca6b";
 const DAY = 86400000;
 const VIEWS = [
-  ["pace", "Pace"], ["reps", "Reps"], ["power-hour", "Power Hour"], ["at-risk", "At-Risk"],
+  ["pace", "Pace"], ["meetings", "Meetings"], ["reps", "Reps"], ["power-hour", "Power Hour"], ["at-risk", "At-Risk"],
   ["sequences", "Sequences"], ["strategy", "Strategy"], ["ask", "Ask Claude"], ["follow-ups", "Follow-ups"],
   ["goals", "Goals"], ["sources", "Data sources"]
 ];
 const DEFAULT_SETTINGS = {
-  fyStartMonth: 1, atRiskDays: 14, stalledDays: 7, channelMix: 0.55,
-  defaultMonthlyMeetingGoal: 12, defaultWeeklyDialGoal: 250, defaultWeeklyEmailGoal: 300,
-  teamMonthlyMeetingTarget: 0,
-  bench: { connectRate: 0.07, connectToMeeting: 0.15, replyRate: 0.03, replyToMeeting: 0.3 }
+  fyStartMonth: 1, atRiskDays: 14, stalledDays: 7, qualRate: 0.8,
+  defaultQuarterlyQualGoal: 30, defaultQuarterlyOppGoal: 25, teamQuarterlyQualTarget: 0, defaultRegion: "AMR"
 };
 const MOTIONS = ["Inbound", "Outbound", "Event", "Cross-sell", "Win-back", "Partner"];
 const CADENCES = ["Always-on", "Monthly", "Quarterly", "Event-driven"];
@@ -259,9 +257,9 @@ const PRODUCTS = ["Trust Lifecycle Manager", "CertCentral / TLS", "Software Trus
 const S = {
   mcp: null, db: null, sample: null, user: null, downloads: null, perms: null,
   settings: structuredClone(DEFAULT_SETTINGS),
-  repDocs: {}, activity: [], seqStats: [], signals: [], strategy: [], sources: {},
+  repDocs: {}, meetings: [], seqStats: [], signals: [], strategy: [], sources: {},
   sf: {}, sfStatus: {}, dbReady: false,
-  period: "month", rep: "", view: "pace",
+  period: "quarter", rep: "", scope: "all", view: "pace",
   chat: [], chatBusy: false, fu: { out: null, busy: false }, proposals: null
 };
 const sortState = {};
@@ -338,7 +336,7 @@ function periodClock(p) {
   const left = Math.max(0, total - (t < r.start ? 0 : bizDays(r.start, t)) + (isBiz(t) ? 0.5 : 0));
   return { ...r, total, done: Math.min(done, total), left, frac: total ? Math.min(1, Math.max(0.02, done / total)) : 1 };
 }
-const goalFactor = (p) => p === "week" ? 12 / 52 : p === "month" ? 1 : 3;
+const goalFactor = (p) => p === "week" ? 1 / 13 : p === "month" ? 1 / 3 : 1;
 
 /* ============================== Salesforce (genie) ============================== */
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED", "QUERY_RESULT_EXPIRED"]);
@@ -478,10 +476,10 @@ function freshness(key) { const st = S.sfStatus[key]; if (!st || st.state !== "o
 function subscribe() {
   const db = S.db; if (!db) return;
   const err = (what) => (e) => { console.warn(what, e); if (e?.code === "not_granted") S.dbReady = false; render(); };
-  db.doc("config/settings").onSnapshot(s => { const d = s.data(); S.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(d || {}), bench: { ...DEFAULT_SETTINGS.bench, ...(d?.bench || {}) } }; S.dbReady = true; bgRender(); }, err("settings"));
+  db.doc("config/settings").onSnapshot(s => { const d = s.data(); S.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(d || {}) }; S.dbReady = true; bgRender(); }, err("settings"));
   const coll = (name, fn) => db.collection(name).onSnapshot(s => { fn(s.docs.map(d => ({ _id: d.id, ...d.data() }))); S.dbReady = true; bgRender(); }, err(name));
   coll("reps", (a) => { S.repDocs = Object.fromEntries(a.map(r => [r._id, r])); });
-  coll("activity", (a) => { S.activity = a; });
+  coll("meetings", (a) => { S.meetings = a; });
   coll("seqstats", (a) => { S.seqStats = a; });
   coll("signals", (a) => { S.signals = a; });
   coll("strategy", (a) => { S.strategy = a.sort((x, y) => (x.order ?? 0) - (y.order ?? 0)); });
@@ -497,73 +495,71 @@ const debounced = {};
 function saveLater(key, fn, ms = 700) { clearTimeout(debounced[key]); debounced[key] = setTimeout(fn, ms); }
 
 /* ============================== derived data ============================== */
+const K = (n) => slug(n);
 function repNames() {
-  const set = new Set();
-  (S.sf.repDaily || []).forEach(r => set.add(r.rep));
-  Object.values(S.repDocs).forEach(r => r.name && set.add(r.name));
-  S.activity.forEach(a => a.rep && set.add(a.rep));
-  return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const m = new Map();
+  const add = (n, pri) => { if (!n || n === "Unknown") return; const k = K(n); if (!m.has(k) || pri > m.get(k).pri) m.set(k, { n: String(n).trim(), pri }); };
+  (S.sf.repDaily || []).forEach(r => add(r.rep, 1));
+  S.meetings.forEach(x => add(x.sdr, 0));
+  Object.values(S.repDocs).forEach(r => add(r.name, 2));
+  return [...m.values()].map(x => x.n).sort((a, b) => a.localeCompare(b));
 }
 function teamReps() {
   const all = repNames();
-  const docs = Object.values(S.repDocs);
-  if (!docs.some(d => d.active)) return all;
-  return all.filter(n => S.repDocs[slug(n)]?.active);
+  if (!Object.values(S.repDocs).some(d => d.active)) return all;
+  return all.filter(n => S.repDocs[K(n)]?.active);
 }
 function repCfg(name) {
-  const d = S.repDocs[slug(name)] || {};
+  const d = S.repDocs[K(name)] || {};
   return {
-    name, region: d.region || "", active: !!d.active,
-    mtgGoal: d.monthlyMeetingGoal ?? S.settings.defaultMonthlyMeetingGoal,
-    dialGoal: d.weeklyDialGoal ?? S.settings.defaultWeeklyDialGoal,
-    emailGoal: d.weeklyEmailGoal ?? S.settings.defaultWeeklyEmailGoal,
-    ramp: d.ramp ?? 1, custom: !!S.repDocs[slug(name)]
+    name, custom: !!S.repDocs[K(name)], active: !!d.active, manager: d.manager || "", region: d.region || "", segment: d.segment || "", ramping: !!d.ramping,
+    qualGoalQ: num(d.qQualGoal) ?? S.settings.defaultQuarterlyQualGoal, oppGoalQ: num(d.qOppGoal) ?? S.settings.defaultQuarterlyOppGoal
   };
 }
 function inRange(day, r) { if (!day) return false; const d = dayDate(day); return d >= r.start && d <= r.end; }
-function activityIn(rep, r) { return S.activity.filter(a => (!rep || a.rep === rep) && inRange(a.week, { start: addDays(r.start, -6), end: r.end }) && dayDate(a.week) >= weekStart(r.start)); }
-function activityTrailing(rep, weeks = 8) { const from = addDays(weekStart(today0()), -7 * weeks); return S.activity.filter(a => a.rep === rep && a.week && dayDate(a.week) >= from); }
-function hasMeetingImports(r) { return S.activity.some(a => a.meetings != null && inRange(a.week, { start: weekStart(r.start), end: r.end })); }
 
-function repRates(rep) {
-  const b = S.settings.bench; const rows = activityTrailing(rep);
-  const dials = sum(rows, x => x.dials), con = sum(rows, x => x.connects), em = sum(rows, x => x.emails), rep_ = sum(rows, x => x.replies), mt = sum(rows, x => x.meetings);
-  const out = { cr: b.connectRate, c2m: b.connectToMeeting, rr: b.replyRate, r2m: b.replyToMeeting, k: 1, basis: "benchmark", dials, emails: em, meetings: mt, connects: con, replies: rep_ };
-  let own = false;
-  if (dials >= 150 && con > 0) { out.cr = con / dials; own = true; }
-  if (em >= 200 && rep_ > 0) { out.rr = rep_ / em; own = true; }
-  if (own && mt > 0) {
-    const predicted = dials * out.cr * out.c2m + em * out.rr * out.r2m;
-    if (predicted > 0) out.k = clamp(mt / predicted, 0.25, 4);
-    out.c2m = clamp(out.c2m * out.k, 0.01, 0.9); out.r2m = clamp(out.r2m * out.k, 0.01, 0.95);
-  }
-  if (own) out.basis = "own";
-  return out;
+/* ---------- meetings (Salesforce Event records, imported until BI exposes them) ---------- */
+function isQualified(m) {
+  if (m.qualified != null && m.qualified !== "") return truthy(m.qualified) || (num(m.qualified) || 0) > 0;
+  const o = String(m.outcome || ""), st = String(m.stage || "");
+  if (/reject|not qualified|disqual/i.test(o) || /not qualified/i.test(st)) return false;
+  return /good lead|qualified/i.test(o);
+}
+const isAttended = (m) => /^completed/i.test(String(m.stage || "").trim()) || isQualified(m);
+const isNoShow = (m) => /no.?show/i.test(String(m.stage || ""));
+const isRejected = (m) => !isQualified(m) && /reject|not qualified|disqual/i.test(String(m.outcome || "") + " " + String(m.stage || ""));
+const isConverted = (m) => !!String(m.opportunity || "").trim() || /opportunity/i.test(String(m.outcome || "") + " " + String(m.stage || ""));
+const hasMeetingData = () => S.meetings.length > 0;
+function meetingsFor(name, r) { return S.meetings.filter(m => K(m.sdr) === K(name) && inRange(m.date, r)); }
+function meetingAgg(list) {
+  const set = list.filter(m => !/resched/i.test(String(m.stage || ""))).length;
+  const att = list.filter(isAttended).length, ns = list.filter(isNoShow).length, q = list.filter(isQualified).length, rej = list.filter(isRejected).length;
+  const conv = list.filter(m => isQualified(m) && isConverted(m)).length;
+  return { set, att, ns, q, rej, conv, open: q - conv, showRate: set ? att / set : null, qualRate: att ? q / att : null, convRate: q ? conv / q : null };
 }
 
+function kpi(actual, goal, clk) {
+  const expected = goal * clk.frac;
+  const pace = expected > 0 && actual != null ? actual / expected : null;
+  return { actual, goal, expected, pace, projected: actual != null && clk.frac > 0 ? actual / clk.frac : null, remaining: actual != null ? Math.max(0, goal - actual) : goal, status: actual == null ? { cls: "", label: "No data" } : paceStatus(pace, goal) };
+}
 function paceRows(period) {
-  const clk = periodClock(period);
-  const daily = S.sf.repDaily || [];
+  const clk = periodClock(period); const f = goalFactor(period); const daily = S.sf.repDaily || []; const qr = S.settings.qualRate || 0.8;
+  const haveMtg = hasMeetingData();
   return teamReps().map(name => {
     const cfg = repCfg(name);
-    const goal = Math.max(0, Math.round(cfg.mtgGoal * goalFactor(period) * cfg.ramp * 10) / 10);
-    const opps = daily.filter(r => r.rep === name && inRange(r.day, clk));
-    const oppsN = sum(opps, x => x.created);
-    const act = activityIn(name, clk);
-    const mtgImp = act.some(a => a.meetings != null) ? sum(act, a => a.meetings) : null;
-    const actual = mtgImp != null ? mtgImp : oppsN;
-    const mtgSrc = mtgImp != null ? "import" : "proxy";
-    const expected = goal * clk.frac;
-    const pace = expected > 0 ? actual / expected : null;
-    const projected = clk.frac > 0 ? actual / clk.frac : actual;
-    const remaining = Math.max(0, goal - actual);
-    const perDay = clk.left > 0 ? remaining / clk.left : remaining;
-    const rt = repRates(name);
-    const mix = S.settings.channelMix;
-    const dialsDay = perDay * mix / (rt.cr * rt.c2m);
-    const emailsDay = perDay * (1 - mix) / (rt.rr * rt.r2m);
-    const dials = act.length ? sum(act, a => a.dials) : null, connects = act.length ? sum(act, a => a.connects) : null, emails = act.length ? sum(act, a => a.emails) : null;
-    return { name, cfg, goal, actual, expected, pace, projected, remaining, perDay, dialsDay, emailsDay, rt, oppsN, pipe: sum(opps, x => x.pipe), won: sum(opps, x => x.won), dials, connects, emails, connectRate: dials ? connects / dials : null, mtgSrc, trend: weeklySeries(name, 12), status: paceStatus(pace, goal) };
+    const oppGoal = Math.round(cfg.oppGoalQ * f * 10) / 10, qualGoal = Math.round(cfg.qualGoalQ * f * 10) / 10;
+    const opps = daily.filter(r => K(r.rep) === K(name) && inRange(r.day, clk));
+    const mt = meetingsFor(name, clk); const ma = meetingAgg(mt);
+    const O = kpi(sum(opps, x => x.created), oppGoal, clk), Q = kpi(haveMtg ? ma.q : null, qualGoal, clk);
+    const allMt = S.meetings.filter(m => K(m.sdr) === K(name)); const allAgg = meetingAgg(allMt);
+    const ownQR = allAgg.set >= 8 ? allAgg.q / allAgg.set : null;
+    const rate = clamp(ownQR ?? qr, 0.05, 1);
+    return {
+      name, rep: name, cfg, O, Q, mtg: haveMtg ? ma : null, ownQR, setBench: Math.ceil(qualGoal / qr), setLeft: Math.ceil(Q.remaining / rate),
+      perDayQual: clk.left > 0 ? Q.remaining / clk.left : Q.remaining, perDayOpp: clk.left > 0 ? O.remaining / clk.left : O.remaining,
+      pipe: sum(opps, x => x.pipe), won: sum(opps, x => x.won), trend: weeklySeries(name, 12), worst: worstStatus(O.status, Q.status)
+    };
   });
 }
 function paceStatus(p, goal) {
@@ -574,12 +570,28 @@ function paceStatus(p, goal) {
   if (p >= 0.7) return { cls: "warn", label: "Behind" };
   return { cls: "crit", label: "At risk" };
 }
+function worstStatus(a, b) { const rank = { "At risk": 0, Behind: 1, "On pace": 2, Ahead: 3 }; const ra = rank[a.label] ?? 9, rb = rank[b.label] ?? 9; return ra <= rb ? a : b; }
+function sumKpi(rows, key) {
+  const a = rows.map(r => r[key]); const goal = sum(a, x => x.goal), exp = sum(a, x => x.expected);
+  const actual = a.some(x => x.actual != null) ? sum(a, x => x.actual) : null; const pace = exp && actual != null ? actual / exp : null;
+  return { goal, actual, expected: exp, pace, remaining: actual != null ? Math.max(0, goal - actual) : goal, status: actual == null ? { cls: "", label: "No data" } : paceStatus(pace, goal) };
+}
+
+/* ---------- scope: whole team, a manager's team, a segment, a region, or one rep ---------- */
+function scopeParts() { const s = S.scope || "all"; const i = s.indexOf(":"); return i < 0 ? { k: s, v: "" } : { k: s.slice(0, i), v: s.slice(i + 1) }; }
+function inScope(name) {
+  const { k, v } = scopeParts(); if (k === "all") return true; if (k === "rep") return K(name) === K(v);
+  const c = repCfg(name); const val = k === "mgr" ? c.manager : k === "geo" ? c.region : k === "seg" ? c.segment : null;
+  return (val || "Unassigned") === v;
+}
+function scopeTitle(fallback) { const { k, v } = scopeParts(); return k === "all" ? fallback : k === "rep" ? v : k === "mgr" ? v + "'s team" : v + " SDRs"; }
+function setScope(sc) { S.scope = sc || "all"; const p = scopeParts(); S.rep = p.k === "rep" ? p.v : ""; lsSet("scope", S.scope); render(); }
 function weeklySeries(rep, n) {
   const ws = weekStart(today0()); const out = [];
   const daily = S.sf.repDaily || [];
   for (let i = n - 1; i >= 0; i--) {
     const a = addDays(ws, -7 * i), b = addDays(a, 6);
-    const rows = daily.filter(r => (!rep || r.rep === rep) && inRange(r.day, { start: a, end: b }));
+    const rows = daily.filter(r => (!rep || K(r.rep) === K(rep)) && inRange(r.day, { start: a, end: b }));
     out.push({ week: iso(a), v: sum(rows, x => x.created) });
   }
   return out;
@@ -729,92 +741,115 @@ function head(eyebrow, title, sub, right) {
 function tile(label, val, foot) { return el("div", { class: "tile" }, el("div", { class: "tile-label", text: label }), el("div", { class: "tile-val" }, val), el("div", { class: "tile-foot" }, foot || "")); }
 function srcTag(kind, text) { return el("span", { class: "src " + kind }, text); }
 function gapLink(text) { return el("a", { href: "#sources", class: "btn link small" }, text); }
-function filterRep(rows) { return S.rep ? rows.filter(r => r.rep === S.rep || r.name === S.rep) : rows; }
+function filterRep(rows) { return rows.filter(r => inScope(r.rep ?? r.name)); }
 
+function kpiCell(x) {
+  return el("div", { style: "min-width:160px;display:flex;flex-direction:column;gap:6px" },
+    el("div", { class: "row", style: "justify-content:space-between;gap:8px;flex-wrap:nowrap" }, el("span", { class: "tnum" }, (x.actual == null ? "—" : fmtN(x.actual)) + " / " + fmtN(x.goal, x.goal % 1 ? 1 : 0)),
+      el("span", { class: "pill " + x.status.cls, text: x.actual == null ? "No data" : x.status.label + (x.pace != null ? " " + fmtPct(x.pace) : "") })),
+    paceBar(x.actual || 0, x.goal, x.expected, x.status.cls));
+}
 function viewPace() {
-  const clk = periodClock(S.period);
-  const rows = filterRep(paceRows(S.period));
-  const nImp = rows.filter(r => r.mtgSrc === "import").length;
-  const useImp = rows.length > 0 && nImp === rows.length;
-  const mixed = nImp > 0 && !useImp;
-  const mtgLabel = useImp ? "Meetings booked" : mixed ? "Meetings booked (partly proxy)" : "Meetings booked (proxy)";
+  const clk = periodClock(S.period); const qr = S.settings.qualRate;
+  const rows = filterRep(paceRows(S.period)); const haveMtg = hasMeetingData();
   const v = el("div", { class: "view" });
-  v.append(head("Team pace · " + clk.label, S.rep ? S.rep : "Is the team on pace?",
-    "Business day " + fmtN(clk.done, 1) + " of " + clk.total + ". " + (useImp ? "Meetings come from imported Outreach activity." : mixed ? nImp + " of " + rows.length + " reps have imported Outreach meetings; the rest use SDR-sourced opportunities as a stand-in." : "Until a meetings feed exists, SDR-sourced opportunities stand in for meetings booked.")));
-  const blk = sfBlock("repDaily", "SDR-sourced opportunities");
-  const goal = sum(rows, r => r.goal), act = sum(rows, r => r.actual), exp = sum(rows, r => r.expected);
-  const teamPace = exp ? act / exp : null; const ps = paceStatus(teamPace, goal);
-  const anyAct = rows.some(r => r.dials != null);
-  const dials = sum(rows, r => r.dials), con = sum(rows, r => r.connects), em = sum(rows, r => r.emails);
-  const behind = rows.filter(r => r.status.label === "Behind").length, risk = rows.filter(r => r.status.label === "At risk").length;
-  const dialGoal = sum(rows, r => r.cfg.dialGoal) * (S.period === "week" ? 1 : S.period === "month" ? 52 / 12 : 13);
-  const emGoal = sum(rows, r => r.cfg.emailGoal) * (S.period === "week" ? 1 : S.period === "month" ? 52 / 12 : 13);
+  v.append(head("Team pace · " + clk.label, scopeTitle("Is the team on pace?"), "Business day " + fmtN(clk.done, 1) + " of " + clk.total + ". Quota is two numbers: qualified meetings and SDR-sourced opportunities."));
+  const TQ = sumKpi(rows, "Q"), TO = sumKpi(rows, "O");
+  const setDone = haveMtg ? sum(rows, r => r.mtg.set) : null;
+  const kpiTile = (label, t, src) => tile(label, [t.actual == null ? "—" : fmtN(t.actual), el("small", null, " / " + fmtN(t.goal))], [el("span", { class: "pill " + t.status.cls, text: t.status.label + (t.pace != null ? " · " + fmtPct(t.pace) : "") }), src]);
   v.append(el("div", { class: "tiles" },
-    tile(mtgLabel, [fmtN(act), el("small", null, " / " + fmtN(goal))], [el("span", { class: "pill " + ps.cls, text: ps.label + (teamPace != null ? " · " + fmtPct(teamPace) : "") }), srcTag(useImp ? "import" : "live", useImp ? "Outreach import" : mixed ? "Mixed" : "Salesforce")]),
-    tile("SDR-sourced pipeline", fmtUsd(sum(rows, r => r.pipe)), [fmtN(sum(rows, r => r.oppsN)) + " opps · " + fmtN(sum(rows, r => r.won)) + " won so far", srcTag("live", "Salesforce")]),
-    tile("Dials", anyAct ? [fmtN(dials), el("small", null, " / " + fmtN(dialGoal))] : "—", anyAct ? srcTag("import", "Outreach import") : [srcTag("missing", "No feed"), gapLink("Import or request")]),
-    tile("Emails sent", anyAct ? [fmtN(em), el("small", null, " / " + fmtN(emGoal))] : "—", anyAct ? srcTag("import", "Outreach import") : [srcTag("missing", "No feed"), gapLink("Import or request")]),
-    tile("Connect rate", anyAct && dials ? fmtPct(con / dials, 1) : "—", anyAct ? "Benchmark " + fmtPct(S.settings.bench.connectRate, 1) : [srcTag("missing", "No feed")]),
-    tile("Reps off pace", fmtN(behind + risk), [el("span", { class: "pill warn", text: behind + " behind" }), el("span", { class: "pill crit", text: risk + " at risk" })])
+    kpiTile("Qualified meetings", TQ, haveMtg ? srcTag("import", "Meeting import") : [srcTag("missing", "No meeting feed"), gapLink("Import or request")]),
+    kpiTile("Opportunities", TO, srcTag("live", "Salesforce")),
+    tile("Meetings to set", haveMtg ? [fmtN(setDone), el("small", null, " / " + fmtN(Math.ceil(TQ.goal / qr)))] : fmtN(Math.ceil(TQ.goal / qr)), "Benchmark: qualified quota ÷ " + fmtPct(qr) + " qualify"),
+    tile("SDR-sourced pipeline", fmtUsd(sum(rows, r => r.pipe)), [fmtN(sum(rows, r => r.won)) + " won so far", srcTag("live", "Salesforce")]),
+    tile("Reps off pace", fmtN(rows.filter(r => r.worst.cls === "warn" || r.worst.cls === "crit").length), [el("span", { class: "pill warn", text: rows.filter(r => r.worst.label === "Behind").length + " behind" }), el("span", { class: "pill crit", text: rows.filter(r => r.worst.label === "At risk").length + " at risk" })])
   ));
-  if (blk && !S.sf.repDaily) { v.append(blk); return v; }
-  const gap = Math.max(0, goal - act);
-  if (goal) v.append(el("div", { class: "banner" + (ps.cls === "crit" ? " crit" : ps.cls === "warn" ? " warn" : "") },
-    el("span", null, gap > 0 ? `The team needs ${fmtN(gap)} more ${useImp ? "meetings" : "SDR-sourced opportunities"} in ${fmtN(clk.left, 1)} business days, about ${fmtN(clk.left ? gap / clk.left : gap, 1)} a day. Reps behind pace own ${fmtN(sum(rows.filter(r => r.status.cls !== "good"), r => r.remaining))} of that gap.` : "The team has already reached this period's goal."),
-    !Object.values(S.repDocs).some(d => d.active) ? el("a", { href: "#goals", class: "btn sm" }, "Pick your team and set goals") : null));
+  const blk = sfBlock("repDaily", "SDR-sourced opportunities");
+  if (blk && !S.sf.repDaily && !haveMtg) { v.append(blk); return v; }
+  const parts = [];
+  if (TQ.actual != null) parts.push(TQ.remaining > 0 ? `${fmtN(TQ.remaining)} more qualified meetings (about ${fmtN(Math.ceil(TQ.remaining / qr))} meetings set at ${fmtPct(qr)})` : "the qualified-meeting quota is met");
+  parts.push(TO.remaining > 0 ? `${fmtN(TO.remaining)} more opportunities` : "the opportunity quota is met");
+  const w = worstStatus(TO.status, TQ.status);
+  v.append(el("div", { class: "banner" + (w.cls === "crit" ? " crit" : w.cls === "warn" ? " warn" : "") },
+    el("span", { text: "To finish on quota: " + parts.join(" and ") + ", in " + fmtN(clk.left, 1) + " business days." }),
+    !haveMtg ? el("a", { href: "#sources", class: "btn sm" }, "Add meeting data") : null,
+    !Object.values(S.repDocs).some(d => d.active) ? el("a", { href: "#goals", class: "btn sm" }, "Load quotas") : null));
+  if (rows.length > 1) v.append(groupSection(rows));
   v.append(el("div", { class: "section" },
-    el("div", { class: "section-head" }, el("h2", { text: "Rep pace and the activity it takes to close the gap" }), freshness("repDaily")),
-    el("p", { class: "small muted", style: "margin:0", text: "Bar: progress toward goal. Tick: where they should be today. Dials and emails a day are worked back from each rep's own last-8-week conversion when Outreach activity is imported, otherwise from the benchmarks in Goals." }),
+    el("div", { class: "section-head" }, el("h2", { text: "Rep pace against quota" }), el("div", { class: "row" }, freshness("repDaily"), el("button", { class: "btn sm", type: "button", onclick: (e) => copyText(weeklyRecap(), e.currentTarget) }, "Copy weekly recap"))),
+    el("p", { class: "small muted", style: "margin:0", text: "Bar: progress to quota. Tick: where they should be today. Meetings to set is a benchmark, not a quota: qualified meetings still needed ÷ the qualification rate (each rep's own once they have 8+ imported meetings, otherwise " + fmtPct(qr) + ")." }),
     rows.length ? table("pace", [
-      { key: "name", label: "Rep", cell: r => two(r.name, r.cfg.region || (r.cfg.custom ? "" : "Default goal")) },
-      { key: "actual", label: useImp ? "Meetings" : "Mtgs or opps", num: true, cell: r => el("span", { class: "tnum", title: r.mtgSrc === "import" ? "Meetings from Outreach import" : "SDR-sourced opportunities from Salesforce" }, fmtN(r.actual) + " / " + fmtN(r.goal, r.goal % 1 ? 1 : 0), r.mtgSrc === "proxy" && !useImp && mixed ? el("span", { class: "muted", text: " opps" }) : null) },
-      { key: "bar", label: "Progress", sortable: false, cell: r => paceBar(r.actual, r.goal, r.expected, r.status.cls) },
-      { key: "pace", label: "Pace", num: true, get: r => r.pace, cell: r => el("span", { class: "pill " + r.status.cls, text: r.status.label + (r.pace != null ? " " + fmtPct(r.pace) : "") }) },
-      { key: "projected", label: "Projected", num: true, cell: r => fmtN(r.projected, 1) },
-      { key: "perDay", label: "Need / day", num: true, cell: r => r.remaining ? fmtN(r.perDay, 1) : "Done" },
-      { key: "dialsDay", label: "Dials / day", num: true, cell: r => r.remaining ? fmtN(r.dialsDay) : "—" },
-      { key: "emailsDay", label: "Emails / day", num: true, cell: r => r.remaining ? fmtN(r.emailsDay) : "—" },
-      { key: "basis", label: "Rates", get: r => r.rt.basis, cell: r => el("span", { class: "src " + (r.rt.basis === "own" ? "import" : "manual"), title: "Connect " + fmtPct(r.rt.cr, 1) + " · connect→mtg " + fmtPct(r.rt.c2m) + " · reply " + fmtPct(r.rt.rr, 1) + " · reply→mtg " + fmtPct(r.rt.r2m) }, r.rt.basis === "own" ? "Own" : "Benchmark") },
-      { key: "trend", label: "12-wk trend", sortable: false, cell: r => sparkline(r.trend) }
-    ], rows, { sort: "pace", dir: 1 }) : el("div", { class: "empty" }, el("strong", { text: "No reps yet." }), "Reps appear once Salesforce data loads or you add them in Goals.")
+      { key: "name", label: "Rep", cell: r => two(r.name, [r.cfg.segment, r.cfg.ramping ? "Ramping" : "", r.cfg.custom ? "" : "Default quota"].filter(Boolean).join(" · ")) },
+      { key: "q", label: "Qualified meetings", get: r => r.Q.pace, cell: r => kpiCell(r.Q) },
+      { key: "o", label: "Opportunities", get: r => r.O.pace, cell: r => kpiCell(r.O) },
+      { key: "perDayQual", label: "Qual mtgs / day", num: true, cell: r => r.Q.actual == null ? "—" : r.Q.remaining ? fmtN(r.perDayQual, 1) : "Done" },
+      { key: "perDayOpp", label: "Opps / day", num: true, cell: r => r.O.remaining ? fmtN(r.perDayOpp, 1) : "Done" },
+      { key: "setLeft", label: "Mtgs to set", num: true, get: r => r.Q.remaining ? r.setLeft : 0, cell: r => el("span", { class: "muted tnum", title: r.ownQR != null ? "This rep's own qualification rate: " + fmtPct(r.ownQR) : "Using the " + fmtPct(qr) + " benchmark" }, r.Q.remaining ? fmtN(r.setLeft) : "—") },
+      { key: "pipe", label: "Pipeline", num: true, cell: r => fmtUsd(r.pipe) },
+      { key: "trend", label: "12-wk opps", sortable: false, cell: r => sparkline(r.trend) }
+    ], rows, { sort: "o", dir: 1 }) : el("div", { class: "empty" }, el("strong", { text: "No reps yet." }), "Load your quota sheet on the Goals tab.")
   ));
   return v;
 }
-
+function groupSection(rows) {
+  const by = lsGet("groupBy") || "segment";
+  const keyOf = (r) => (by === "manager" ? r.cfg.manager : by === "region" ? r.cfg.region : r.cfg.segment) || "Unassigned";
+  const g = new Map(); rows.forEach(r => { const k = keyOf(r); if (!g.has(k)) g.set(k, []); g.get(k).push(r); });
+  const agg = [...g.entries()].map(([k, a]) => ({ k, n: a.length, Q: sumKpi(a, "Q"), O: sumKpi(a, "O"), pipe: sum(a, x => x.pipe), off: a.filter(x => x.worst.cls === "warn" || x.worst.cls === "crit").length }));
+  const pre = by === "manager" ? "mgr:" : by === "region" ? "geo:" : "seg:";
+  const sel = el("select", { class: "inp", id: "groupBy", style: "width:auto", onchange: (e) => { lsSet("groupBy", e.target.value); render(); } }, [["segment", "Segment"], ["manager", "Manager"], ["region", "Region"]].map(([val, l]) => el("option", { value: val, selected: val === by ? true : null }, l)));
+  return el("div", { class: "section" },
+    el("div", { class: "section-head" }, el("h2", { text: "Roll-up" }), el("div", { class: "row" }, el("label", { for: "groupBy", class: "lbl", text: "Group by" }), sel)),
+    table("groups", [
+      { key: "k", label: by === "manager" ? "Manager" : by === "region" ? "Region" : "Segment", cell: x => el("button", { type: "button", class: "btn link", onclick: () => setScope(pre + x.k) }, x.k) },
+      { key: "n", label: "Reps", num: true },
+      { key: "q", label: "Qualified meetings", get: x => x.Q.pace, cell: x => kpiCell(x.Q) },
+      { key: "o", label: "Opportunities", get: x => x.O.pace, cell: x => kpiCell(x.O) },
+      { key: "pipe", label: "Pipeline", num: true, cell: x => fmtUsd(x.pipe) },
+      { key: "off", label: "Reps off pace", num: true }
+    ], agg, { sort: "k", dir: 1 }));
+}
+function weeklyRecap() {
+  const r = { start: addDays(today0(), -6), end: today0() };
+  const names = new Set(filterRep(teamReps().map(n => ({ name: n }))).map(x => K(x.name)));
+  const opps = (S.sf.repDaily || []).filter(x => names.has(K(x.rep)) && inRange(x.day, r));
+  const a = meetingAgg(S.meetings.filter(m => names.has(K(m.sdr)) && inRange(m.date, r)));
+  const byRep = {}; opps.forEach(o => byRep[o.rep] = (byRep[o.rep] || 0) + o.created);
+  const top = Object.entries(byRep).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([n, c]) => n + " (" + c + ")").join(", ");
+  const q = paceRows("quarter").filter(x => names.has(K(x.name))); const TQ = sumKpi(q, "Q"), TO = sumKpi(q, "O");
+  return [
+    `*SDR week in review · ${fmtDay(iso(r.start))} – ${fmtDay(iso(r.end))}*`,
+    hasMeetingData() ? `• ${a.q} qualified meetings (${a.set} set, ${a.att} attended)` : null,
+    `• ${sum(opps, o => o.created)} opportunities · ${fmtUsd(sum(opps, o => o.pipe))} pipeline`,
+    top ? `• Top opportunity creators: ${top}` : null,
+    `• Quarter to date: ${TQ.actual != null ? fmtN(TQ.actual) + " / " + fmtN(TQ.goal) + " qualified meetings (" + fmtPct(TQ.goal ? TQ.actual / TQ.goal : null) + ") · " : ""}${fmtN(TO.actual)} / ${fmtN(TO.goal)} opportunities (${fmtPct(TO.goal ? TO.actual / TO.goal : null)})`
+  ].filter(Boolean).join("\n");
+}
 function viewReps() {
-  const names = teamReps(); const name = S.rep || lsGet("repView") || names[0];
+  const names = filterRep(teamReps().map(n => ({ name: n }))).map(x => x.name);
+  const saved = lsGet("repView"); const name = S.rep || (names.includes(saved) ? saved : names[0]);
   const v = el("div", { class: "view" });
   const sel = el("select", { class: "inp", id: "repPick", style: "width:auto", onchange: (e) => { lsSet("repView", e.target.value); render(); } }, names.map(n => el("option", { value: n, selected: n === name ? true : null }, n)));
-  v.append(head("Rep scorecard", name || "Pick a rep", "Pace, funnel and the sequences that are producing for this rep.", names.length && !S.rep ? el("div", { class: "field" }, el("label", { for: "repPick", text: "Rep" }), sel) : null));
-  if (!name) { v.append(sfBlock("repDaily", "your SDR roster") || el("div", { class: "empty", text: "No reps yet." })); return v; }
-  const r = paceRows(S.period).find(x => x.name === name) || paceRows(S.period)[0];
-  if (!r) { v.append(sfBlock("repDaily", "rep data") || el("div", { class: "empty", text: "No data for this rep yet." })); return v; }
-  const rt = r.rt; const clk = periodClock(S.period);
+  v.append(head("Rep scorecard", name || "Pick a rep", "Quota pace, qualified meetings and the sequences producing for this rep.", names.length && !S.rep ? el("div", { class: "field" }, el("label", { for: "repPick", text: "Rep" }), sel) : null));
+  if (!name) { v.append(sfBlock("repDaily", "your SDR roster") || el("div", { class: "empty", text: "No reps yet. Load quotas on the Goals tab." })); return v; }
+  const r = paceRows(S.period).find(x => K(x.name) === K(name));
+  if (!r) { v.append(el("div", { class: "empty", text: "No data for this rep yet." })); return v; }
+  const clk = periodClock(S.period); const qr = S.settings.qualRate; const m = r.mtg;
+  const kt = (label, x) => tile(label, [x.actual == null ? "—" : fmtN(x.actual), el("small", null, " / " + fmtN(x.goal, x.goal % 1 ? 1 : 0))], [el("span", { class: "pill " + x.status.cls, text: x.status.label + (x.pace != null ? " · " + fmtPct(x.pace) : "") }), x.actual != null && x.remaining ? fmtN(x.remaining) + " to go" : ""]);
   v.append(el("div", { class: "tiles" },
-    tile("Pace this " + S.period, el("span", { class: "pill " + r.status.cls, style: "font-size:15px", text: r.status.label + (r.pace != null ? " · " + fmtPct(r.pace) : "") }), fmtN(r.actual) + " of " + fmtN(r.goal, 1) + " · projected " + fmtN(r.projected, 1)),
-    tile("Needed per day", r.remaining ? fmtN(r.perDay, 1) : "Done", "over " + fmtN(clk.left, 1) + " business days left"),
-    tile("Dials per day", r.remaining ? fmtN(r.dialsDay) : "—", fmtPct(S.settings.channelMix) + " of meetings from phone"),
-    tile("Emails per day", r.remaining ? fmtN(r.emailsDay) : "—", fmtPct(1 - S.settings.channelMix) + " from email"),
-    tile("SDR-sourced pipeline", fmtUsd(r.pipe), fmtN(r.oppsN) + " opps this " + S.period),
-    tile("Conversion basis", rt.basis === "own" ? "Own rates" : "Benchmark", rt.basis === "own" ? "last 8 weeks of Outreach activity" : [srcTag("missing", "No activity feed"), gapLink("Import")])
+    kt("Qualified meetings", r.Q), kt("Opportunities", r.O),
+    tile("Meetings to set", r.Q.remaining ? fmtN(r.setLeft) : "—", "benchmark at " + fmtPct(r.ownQR ?? qr) + (r.ownQR != null ? " (own rate)" : "")),
+    tile("Qualification rate", m ? fmtPct(m.att ? m.q / m.att : null) : "—", m ? fmtN(m.q) + " of " + fmtN(m.att) + " attended · benchmark " + fmtPct(qr) : [srcTag("missing", "No meeting feed"), gapLink("Import")]),
+    tile("Qualified → opportunity", m ? fmtPct(m.convRate) : "—", m ? fmtN(m.open) + " qualified, not yet an opp" : ""),
+    tile("SDR-sourced pipeline", fmtUsd(r.pipe), fmtN(r.O.actual) + " opps · " + fmtN(clk.left, 1) + " business days left")
   ));
-  const funnel = (label, top, mid, bottom, r1, r2) => el("div", { class: "panel" }, el("h2", { text: label }),
-    el("div", { class: "section" }, [[top[0], top[1], null], [mid[0], mid[1], r1], [bottom[0], bottom[1], r2]].map(([l, val, rate], i) => el("div", { class: "row", style: "justify-content:space-between" },
-      el("span", null, l), el("span", { class: "tnum" }, val == null ? "—" : fmtN(val), rate != null ? el("span", { class: "muted", text: "  (" + fmtPct(rate, 1) + ")" }) : null),
-      el("div", { class: "pbar", style: "flex-basis:100%" }, el("div", { class: "pbar-fill", style: "width:" + (i === 0 ? (top[1] ? 100 : 0) : top[1] && val ? clamp(val / top[1] * 100, 1.5, 100) : 0) + "%" }))))));
-  const g2 = el("div", { class: "grid-2" });
-  g2.append(funnel("Phone funnel · last 8 weeks", ["Dials", rt.dials || null], ["Connects", rt.connects || null], ["Meetings (all channels)", rt.meetings || null], rt.dials ? rt.cr : null, null));
-  g2.append(funnel("Email funnel · last 8 weeks", ["Emails sent", rt.emails || null], ["Replies", rt.replies || null], ["Meetings (all channels)", rt.meetings || null], rt.emails ? rt.rr : null, null));
-  v.append(g2);
-  const rateRow = (l, own, b) => el("tr", null, el("td", { text: l }), el("td", { class: "num", text: fmtPct(own, 1) }), el("td", { class: "num muted", text: fmtPct(b, 1) }));
-  const b = S.settings.bench;
+  const open = S.meetings.filter(x => K(x.sdr) === K(name) && inRange(x.date, clk) && isQualified(x) && !isConverted(x)).sort((a, b) => a.date < b.date ? 1 : -1);
   v.append(el("div", { class: "grid-2" },
     el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: "Weekly SDR-sourced opportunities" }), freshness("repDaily")), S.sf.repDaily ? weeklyBars(weeklySeries(name, 12), "Weekly SDR-sourced opportunities for " + name) : sfBlock("repDaily", "weekly trend")),
-    el("div", { class: "panel" }, el("h2", { text: "Rates used for activity math" }), el("div", { class: "tbl-wrap" }, el("table", { class: "tbl" }, el("thead", null, el("tr", null, el("th", { text: "Step" }), el("th", { class: "num", text: rt.basis === "own" ? "This rep" : "In use" }), el("th", { class: "num", text: "Benchmark" }))),
-      el("tbody", null, rateRow("Dial → connect", rt.cr, b.connectRate), rateRow("Connect → meeting", rt.c2m, b.connectToMeeting), rateRow("Email → reply", rt.rr, b.replyRate), rateRow("Reply → meeting", rt.r2m, b.replyToMeeting)))),
-      el("p", { class: "small muted", style: "margin:0", text: rt.basis === "own" ? "Connect and reply rates are this rep's own. Meeting conversion is the benchmark scaled so the model matches the meetings they actually booked (factor " + rt.k.toFixed(2) + ")." : "Import Outreach activity to replace benchmarks with this rep's own rates." }))
-  ));
-  const seqs = (S.sf.seqRep || []).filter(x => x.rep === name).sort((a, b) => b.created - a.created);
+    el("div", { class: "panel" }, el("h2", { text: "Qualified meetings not yet an opportunity" }),
+      !hasMeetingData() ? el("span", { class: "small muted", text: "Needs meeting data. Import your qualified-meetings report on Data sources." }) :
+        open.length ? table("repopen", [{ key: "date", label: "Met", cell: x => fmtDay(x.date) }, { key: "account", label: "Account", cell: x => two(x.account || "—", x.contact) }, { key: "ae", label: "AE" }, { key: "outcome", label: "Outcome", cell: x => el("span", { class: "small", text: x.outcome || "—" }) }], open, { sort: "date" }) : el("span", { class: "small muted", text: "Every qualified meeting this period has an opportunity." }))));
+  const seqs = (S.sf.seqRep || []).filter(x => K(x.rep) === K(name)).sort((a, b) => b.created - a.created);
   const team = seqAgg();
   v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "This rep's sequences that produced pipeline (180 days)" }), freshness("seqRep")),
     S.sf.seqRep ? (seqs.length ? table("repseq", [
@@ -824,18 +859,65 @@ function viewReps() {
       { key: "team", label: "Team win rate", num: true, sortable: false, cell: x => { const t = team.list.find(y => y.seq === x.seq); return fmtPct(t?.wr); } },
       { key: "last", label: "Last opp", get: x => x.last, cell: x => fmtDay(x.last) }
     ], seqs, { sort: "created" }) : el("div", { class: "empty", text: "No opportunities name this rep with a last-touch sequence in the last 180 days." })) : sfBlock("seqRep", "sequence attribution")));
-  const coach = el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: "1:1 coaching brief" }), S.sample ? el("button", { class: "btn primary", type: "button", onclick: (e) => coachBrief(r, seqs, coachOut, e.currentTarget) }, "Draft with Claude") : el("span", { class: "small muted", text: "Open in claude.ai to draft with Claude." })));
   const coachOut = el("div", { class: "msg bot", style: "max-width:none", hidden: true });
-  coach.append(coachOut); v.append(coach);
+  v.append(el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: "1:1 coaching brief" }), S.sample ? el("button", { class: "btn primary", type: "button", onclick: (e) => coachBrief(r, seqs, open, coachOut, e.currentTarget) }, "Draft with Claude") : el("span", { class: "small muted", text: "Open in claude.ai to draft with Claude." })), coachOut));
   return v;
 }
-async function coachBrief(r, seqs, out, btn) {
+async function coachBrief(r, seqs, open, out, btn) {
   btn.disabled = true; out.hidden = false; out.textContent = "Thinking…";
-  const ctx = { rep: r.name, period: S.period, goal: r.goal, actual: r.actual, pace: r.pace, projected: r.projected, needPerDay: r.perDay, dialsPerDay: Math.round(r.dialsDay), emailsPerDay: Math.round(r.emailsDay), rates: { basis: r.rt.basis, connect: r.rt.cr, connectToMeeting: r.rt.c2m, reply: r.rt.rr, replyToMeeting: r.rt.r2m }, last8Weeks: { dials: r.rt.dials, connects: r.rt.connects, emails: r.rt.emails, replies: r.rt.replies, meetings: r.rt.meetings }, weeklyOpps: r.trend.map(t => t.v), topSequences: seqs.slice(0, 8).map(s => ({ sequence: s.seq, opps: s.created, won: s.won })) };
+  const clk = periodClock(S.period);
+  const ctx = { rep: r.name, segment: r.cfg.segment, ramping: r.cfg.ramping, period: clk.label, businessDaysLeft: clk.left, qualifiedMeetings: { actual: r.Q.actual, quota: r.Q.goal, pace: r.Q.pace, status: r.Q.status.label }, opportunities: { actual: r.O.actual, quota: r.O.goal, pace: r.O.pace, status: r.O.status.label }, meetingsToSetBenchmark: r.Q.remaining ? r.setLeft : 0, qualificationRate: r.ownQR, benchmarkQualificationRate: S.settings.qualRate, meetings: r.mtg, qualifiedNotConverted: open.slice(0, 10).map(x => ({ date: x.date, account: x.account, ae: x.ae, outcome: x.outcome })), weeklyOpps: r.trend.map(t => t.v), topSequences: seqs.slice(0, 8).map(s => ({ sequence: s.seq, opps: s.created, won: s.won })) };
   try {
-    await S.sample(`You are an SDR performance manager at DigiCert preparing a 15-minute 1:1. Using only the data below, write: (1) a two-sentence read on where this rep stands, (2) the one behavior to change this week with a number attached, (3) which sequence to lean into and why, (4) three questions to ask the rep. Plain text, short lines, no tables. If a number is a benchmark rather than the rep's own, say so.\n\nDATA:\n${JSON.stringify(ctx)}`, { onText: ({ text }) => out.textContent = text });
+    await S.sample(`You are an SDR performance manager at DigiCert preparing a 15-minute 1:1. The rep is measured only on qualified meetings and SDR-sourced opportunities against quarterly quota; meetings set is just a benchmark. Using only the data below, write: (1) a two-sentence read on where this rep stands against both quotas, (2) the one thing to change this week with a number attached, (3) which qualified meetings to push the AE on to become opportunities, (4) which sequence to lean into and why, (5) three questions to ask the rep. Plain text, short lines, no tables. If data is missing, say what's missing instead of guessing.\n\nDATA:\n${JSON.stringify(ctx)}`, { onText: ({ text }) => out.textContent = text });
   } catch (e) { out.textContent = e.text || sampleErr(e); }
   btn.disabled = false;
+}
+function viewMeetings() {
+  const clk = periodClock(S.period); const qr = S.settings.qualRate;
+  const v = el("div", { class: "view" });
+  v.append(head("Qualified meetings · " + clk.label, scopeTitle("Meetings funnel"), "Meetings set, attended and qualified, their outcomes, and qualified meetings that haven't become opportunities yet."));
+  if (!hasMeetingData()) {
+    v.append(el("div", { class: "empty" }, el("strong", { text: "No meeting data yet." }),
+      el("span", { text: "Qualified meetings live on Salesforce Event records (Meeting Stage and Qualified Meeting Outcome). The Salesforce connector this page uses can't see Events yet. Until BI adds them, export your qualified-meetings Salesforce report as CSV and import it." }),
+      el("a", { href: "#sources", class: "btn primary" }, "Import meetings")));
+    return v;
+  }
+  const list = S.meetings.filter(m => inScope(m.sdr) && inRange(m.date, clk)); const a = meetingAgg(list);
+  const quota = sumKpi(filterRep(paceRows(S.period)), "Q");
+  v.append(el("div", { class: "tiles" },
+    tile("Meetings set", fmtN(a.set), "benchmark " + fmtN(Math.ceil(quota.goal / qr)) + " for quota"),
+    tile("Attended", fmtN(a.att), "show rate " + fmtPct(a.showRate) + " · " + fmtN(a.ns) + " no-shows"),
+    tile("Qualified", [fmtN(a.q), el("small", null, " / " + fmtN(quota.goal))], [el("span", { class: "pill " + quota.status.cls, text: quota.status.label + (quota.pace != null ? " · " + fmtPct(quota.pace) : "") }), "qualification " + fmtPct(a.qualRate)]),
+    tile("Rejected / not qualified", fmtN(a.rej), a.att ? fmtPct(a.rej / a.att) + " of attended" : ""),
+    tile("Qualified → opportunity", fmtPct(a.convRate), fmtN(a.conv) + " converted"),
+    tile("Qualified, no opp yet", fmtN(a.open), "chase with the AE")
+  ));
+  const outc = {}; list.filter(isAttended).forEach(m => { const k = String(m.outcome || m.stage || "No outcome").trim() || "No outcome"; outc[k] = (outc[k] || 0) + 1; });
+  const oc = Object.entries(outc).sort((x, y) => y[1] - x[1]).slice(0, 8); const maxO = Math.max(1, ...oc.map(x => x[1]));
+  const byRep = new Map(); list.forEach(m => { const k = K(m.sdr); if (!byRep.has(k)) byRep.set(k, { rep: m.sdr, l: [] }); byRep.get(k).l.push(m); });
+  const repRows = [...byRep.values()].map(x => ({ rep: x.rep, ...meetingAgg(x.l), goal: Math.round(repCfg(x.rep).qualGoalQ * goalFactor(S.period) * 10) / 10 }));
+  v.append(el("div", { class: "grid-2" },
+    el("div", { class: "panel" }, el("h2", { text: "Outcomes of attended meetings" }), el("div", { class: "section" }, oc.map(([k, n]) => el("div", { class: "section", style: "gap:4px" }, el("div", { class: "row", style: "justify-content:space-between" }, el("span", { class: "small", text: k }), el("span", { class: "tnum small", text: n })), el("div", { class: "pbar" }, el("div", { class: "pbar-fill", style: "width:" + (n / maxO * 100) + "%" })))))),
+    el("div", { class: "panel" }, el("h2", { text: "By rep" }), table("mtgrep", [
+      { key: "rep", label: "Rep" }, { key: "set", label: "Set", num: true }, { key: "att", label: "Attended", num: true },
+      { key: "q", label: "Qualified", num: true, cell: x => fmtN(x.q) + " / " + fmtN(x.goal) },
+      { key: "qualRate", label: "Qual rate", num: true, cell: x => fmtPct(x.qualRate) }, { key: "convRate", label: "→ Opp", num: true, cell: x => fmtPct(x.convRate) }
+    ], repRows, { sort: "q" }))));
+  const open = list.filter(m => isQualified(m) && !isConverted(m));
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Qualified meetings not yet an opportunity" }), el("button", { class: "btn sm", type: "button", onclick: (e) => copyText(openMeetingsReport(open), e.currentTarget) }, "Copy AVP/RVP report")),
+    open.length ? table("mtgopen", [
+      { key: "date", label: "Met", cell: x => fmtDay(x.date) }, { key: "sdr", label: "SDR" }, { key: "account", label: "Account", cell: x => two(x.account || "—", x.contact) },
+      { key: "ae", label: "AE" }, { key: "outcome", label: "Outcome", cell: x => el("span", { class: "small", text: x.outcome || "—" }) },
+      { key: "age", label: "Days since", num: true, get: x => daysAgo(x.date), cell: x => fmtN(daysAgo(x.date)) }
+    ], open, { sort: "age" }) : el("div", { class: "empty", text: "Every qualified meeting in this period has an opportunity." })));
+  v.append(el("p", { class: "small muted", style: "margin:0", text: "From " + fmtN(S.meetings.length) + " imported meeting records. Qualified means the Qualified Meeting count is 1 or the outcome starts with Good Lead." }));
+  return v;
+}
+function openMeetingsReport(open) {
+  const by = {}; open.forEach(m => { const k = m.ae || "No AE listed"; (by[k] = by[k] || []).push(m); });
+  const lines = ["*Qualified meetings that haven't converted to an opportunity*", ""];
+  Object.entries(by).sort((a, b) => b[1].length - a[1].length).forEach(([ae, l]) => { lines.push(`*${ae}* (${l.length})`); l.sort((a, b) => a.date < b.date ? -1 : 1).forEach(m => lines.push(`• ${fmtDay(m.date)} · ${m.account || "—"}${m.contact ? " · " + m.contact : ""} · SDR ${m.sdr}${m.outcome ? " · " + m.outcome : ""}`)); lines.push(""); });
+  return lines.join("\n").trim();
 }
 function sampleErr(e) { return ({ not_granted: "Claude isn't allowed for this page. Allow it from the page's permissions to use this.", rate_limited: "Too many requests right now. Wait a minute and try again.", cancelled: "Stopped." })[e?.code] || ("Claude couldn't answer: " + (e?.message || e?.code || "unknown error")); }
 
@@ -950,14 +1032,14 @@ async function savePlay(p, id) {
 function viewStrategy() {
   const v = el("div", { class: "view" });
   v.append(head("Campaign strategy sheet", "The staple plays that hit the number", "Every always-on and recurring play the team runs, what each should yield, and whether together they cover the meeting target."));
-  const target = S.settings.teamMonthlyMeetingTarget || sum(teamReps(), n => repCfg(n).mtgGoal * repCfg(n).ramp);
+  const target = Math.round((S.settings.teamQuarterlyQualTarget || sum(teamReps(), n => repCfg(n).qualGoalQ)) / 3 * 10) / 10;
   const live = S.strategy.filter(p => p.status === "Staple" || p.status === "Pilot");
   const covered = sum(live, p => num(p.expected));
   const gap = target - covered;
   const byMotion = MOTIONS.map(m => [m, sum(live.filter(p => p.motion === m), p => num(p.expected))]).filter(x => x[1] > 0);
   const motionColor = { Inbound: "var(--accent)", Outbound: "var(--ink)", Event: "var(--cyan)", "Cross-sell": "var(--good)", "Win-back": "var(--warn)", Partner: "var(--ink-3)" };
   v.append(el("div", { class: "tiles" },
-    tile("Monthly meeting target", fmtN(target), S.settings.teamMonthlyMeetingTarget ? "set in Goals" : "sum of rep goals"),
+    tile("Monthly qualified-meeting target", fmtN(target, 1), "quarterly quota ÷ 3"),
     tile("Covered by plays", fmtN(covered, 1), fmtN(live.length) + " staple + pilot plays"),
     tile("Gap", gap > 0 ? fmtN(gap, 1) : "Covered", el("span", { class: "pill " + (gap > target * 0.2 ? "crit" : gap > 0 ? "warn" : "good"), text: gap > 0 ? fmtPct(target ? gap / target : 0) + " of target unplanned" : "Plan covers the target" })),
     tile("Mix by motion", byMotion.length ? el("div", { class: "mix", style: "margin-top:8px", role: "img", "aria-label": byMotion.map(([m, x]) => m + " " + fmtN(x, 1)).join(", ") }, byMotion.map(([m, x]) => el("i", { style: "width:" + (x / covered * 100) + "%;background:" + motionColor[m], title: m + ": " + fmtN(x, 1) + "/mo" }))) : "—", byMotion.map(([m, x]) => el("span", { class: "small", text: m + " " + fmtN(x, 1) })))
@@ -981,23 +1063,23 @@ function playTable() {
     { key: "region", label: "Region / segment", cell: p => inpFor(p, "region", "text", "110px") },
     { key: "cadence", label: "Cadence", cell: p => selFor(p, "cadence", CADENCES) },
     { key: "owner", label: "Owner", cell: p => inpFor(p, "owner", "text", "110px") },
-    { key: "expected", label: "Mtgs / mo", num: true, get: p => num(p.expected), cell: p => inpFor(p, "expected", "number") },
+    { key: "expected", label: "Qual mtgs / mo", num: true, get: p => num(p.expected), cell: p => inpFor(p, "expected", "number") },
     { key: "status", label: "Status", cell: p => selFor(p, "status", PLAY_STATUS) },
     { key: "notes", label: "Notes", cell: p => inpFor(p, "notes", "text", "200px") },
     { key: "del", label: "", sortable: false, cell: p => el("button", { class: "btn sm", type: "button", "aria-label": "Remove " + p.name, onclick: () => dbDel("strategy/" + p._id) }, "Remove") }
   ], S.strategy, { sort: null });
 }
 function strategyMarkdown(target, covered) {
-  const lines = ["# SDR campaign strategy", "", `Monthly meeting target: ${fmtN(target)} · covered by staple + pilot plays: ${fmtN(covered, 1)}`, "", "| Play | Motion | Sequence(s) | Region | Cadence | Owner | Mtgs/mo | Status | Notes |", "|---|---|---|---|---|---|---|---|---|"];
+  const lines = ["# SDR campaign strategy", "", `Monthly qualified-meeting target: ${fmtN(target, 1)} · covered by staple + pilot plays: ${fmtN(covered, 1)}`, "", "| Play | Motion | Sequence(s) | Region | Cadence | Owner | Qual mtgs/mo | Status | Notes |", "|---|---|---|---|---|---|---|---|---|"];
   S.strategy.forEach(p => lines.push(`| ${[p.name, p.motion, p.sequences, p.region, p.cadence, p.owner, p.expected, p.status, p.notes].map(x => String(x ?? "").replace(/\|/g, "/")).join(" | ")} |`));
   return lines.join("\n");
 }
 async function proposeStaples(btn) {
   btn.disabled = true; S.proposals = { busy: true, items: [] }; render();
   const a = seqAgg();
-  const data = { monthlyMeetingTarget: S.settings.teamMonthlyMeetingTarget || sum(teamReps(), n => repCfg(n).mtgGoal), currentPlays: S.strategy.map(p => ({ name: p.name, motion: p.motion, status: p.status, expected: p.expected })), teamWinRate: a.teamWR, sequences180d: a.list.slice().sort((x, y) => y.created - x.created).slice(0, 40).map(x => ({ sequence: x.seq, opps: x.created, won: x.won, reps: x.nReps, verdict: x.cls.label, lastOpp: x.last, outreach: x.stat ? { prospects: x.stat.prospects, delivered: x.stat.delivered, replied: x.stat.replied, meetings: x.stat.meetings } : null })) };
+  const data = { monthlyQualifiedMeetingTarget: Math.round((S.settings.teamQuarterlyQualTarget || sum(teamReps(), n => repCfg(n).qualGoalQ)) / 3), currentPlays: S.strategy.map(p => ({ name: p.name, motion: p.motion, status: p.status, expected: p.expected })), teamWinRate: a.teamWR, sequences180d: a.list.slice().sort((x, y) => y.created - x.created).slice(0, 40).map(x => ({ sequence: x.seq, opps: x.created, won: x.won, reps: x.nReps, verdict: x.cls.label, lastOpp: x.last, outreach: x.stat ? { prospects: x.stat.prospects, delivered: x.stat.delivered, replied: x.stat.replied, meetings: x.stat.meetings } : null })) };
   try {
-    const out = await S.sample.json(`You are the SDR performance manager at DigiCert (PKI, certificate lifecycle management, DNS, software/device/document trust, post-quantum readiness). Propose the 6–10 staple plays the SDR team should run every month to hit the meeting target. Base them on which sequences actually produce opportunities; include always-on inbound follow-up, outbound plays by motion, event follow-up, cross-sell and win-back where the data supports them. Don't duplicate current plays. For each give a conservative expected meetings per month derived from the data (opps over 180 days ÷ 6 is a reasonable floor for proven sequences).\nReply with only a JSON array of objects: {"name": string, "motion": one of ${JSON.stringify(MOTIONS)}, "sequences": string, "region": string, "cadence": one of ${JSON.stringify(CADENCES)}, "status": "Staple" or "Pilot", "expected": number, "notes": string (why, citing the numbers)}.\n\nDATA:\n${JSON.stringify(data)}`);
+    const out = await S.sample.json(`You are the SDR performance manager at DigiCert (PKI, certificate lifecycle management, DNS, software/device/document trust, post-quantum readiness). Propose the 6–10 staple plays the SDR team should run every month to hit the qualified-meeting target (SDRs are measured on qualified meetings and opportunities). Base them on which sequences actually produce opportunities; include always-on inbound follow-up, outbound plays by motion, event follow-up, cross-sell and win-back where the data supports them. Don't duplicate current plays. For each give a conservative expected qualified meetings per month derived from the data (opps over 180 days ÷ 6 is a reasonable floor for proven sequences).\nReply with only a JSON array of objects: {"name": string, "motion": one of ${JSON.stringify(MOTIONS)}, "sequences": string, "region": string, "cadence": one of ${JSON.stringify(CADENCES)}, "status": "Staple" or "Pilot", "expected": number, "notes": string (why, citing the numbers)}.\n\nDATA:\n${JSON.stringify(data)}`);
     S.proposals = { busy: false, items: Array.isArray(out) ? out.filter(x => x && x.name) : [] };
   } catch (e) { S.proposals = { busy: false, items: [], err: sampleErr(e) }; }
   btn.disabled = false; render();
@@ -1015,7 +1097,8 @@ function proposalPanel() {
 const SUGGESTED = [
   "Which accounts in my territory have the highest engagement but no meeting booked?",
   "Summarize the last 3 interactions with [Account Name] so I can write a personalized follow-up.",
-  "Who on the team is furthest behind pace, and what activity would close their gap this week?",
+  "Who is furthest behind on qualified meetings and opportunities, and what would close the gap this quarter?",
+  "Which qualified meetings haven't turned into opportunities, by AE?",
   "Which sequences should become team-wide staples next quarter?",
   "Which reps are under-using our best inbound sequence?",
   "Which stalled opportunities have the most pipeline and who owns them?"
@@ -1034,19 +1117,23 @@ function viewAsk() {
   return v;
 }
 function dashContext() {
-  const pr = paceRows(S.period); const a = seqAgg(); const sig = signalIndex();
-  const hit = (S.sf.hitList || []).map(o => ({ ...o, ...scoreOpp(o, sig.get(normCo(o.account))) })).sort((x, y) => y.score - x.score).slice(0, 25);
+  const pr = filterRep(paceRows(S.period)); const a = seqAgg(); const sig = signalIndex(); const clk = periodClock(S.period);
+  const hit = filterRep(S.sf.hitList || []).map(o => ({ ...o, ...scoreOpp(o, sig.get(normCo(o.account))) })).sort((x, y) => y.score - x.score).slice(0, 25);
+  const mt = S.meetings.filter(m => inScope(m.sdr) && inRange(m.date, clk));
   return {
-    today: iso(today0()), period: S.period, periodLabel: periodClock(S.period).label, repFilter: S.rep || "whole team",
-    meetingsSource: "Per rep: Outreach import where imported, otherwise SDR-sourced opportunities as a proxy (Salesforce MEETING_DATE is not populated)",
-    pace: pr.map(r => ({ rep: r.name, goal: r.goal, actual: r.actual, pace: r.pace && +r.pace.toFixed(2), status: r.status.label, needPerDay: +r.perDay.toFixed(2), dialsPerDay: Math.round(r.dialsDay), emailsPerDay: Math.round(r.emailsDay), rates: r.rt.basis, pipeline: Math.round(r.pipe) })),
+    today: iso(today0()), period: S.period, periodLabel: periodClock(S.period).label, businessDaysLeft: clk.left, scope: scopeTitle("whole team"),
+    measurement: "SDRs are measured and comped only on qualified meetings and SDR-sourced opportunities against quarterly quota. Meetings set is a benchmark: qualified quota ÷ " + S.settings.qualRate + " qualification rate.",
+    team: { qualified: sumKpi(pr, "Q"), opportunities: sumKpi(pr, "O") },
+    pace: pr.map(r => ({ rep: r.name, segment: r.cfg.segment, manager: r.cfg.manager, ramping: r.cfg.ramping, qualified: r.Q.actual, qualifiedQuota: r.Q.goal, qualifiedStatus: r.Q.status.label, opps: r.O.actual, oppQuota: r.O.goal, oppStatus: r.O.status.label, meetingsToSet: r.Q.remaining ? r.setLeft : 0, pipeline: Math.round(r.pipe) })),
+    meetingsThisPeriod: hasMeetingData() ? meetingAgg(mt) : "no meeting data imported",
+    qualifiedNotConverted: mt.filter(m => isQualified(m) && !isConverted(m)).slice(0, 40).map(m => ({ date: m.date, sdr: m.sdr, account: m.account, ae: m.ae, outcome: m.outcome })),
     topHitList: hit.map(o => ({ account: o.account, opp: o.opp, rep: o.rep, score: o.score, buckets: o.cats, signals: o.why, nextAction: o.nba.a, stage: o.stage, idleDays: o.idle })),
     sequences: a.list.slice(0, 25).map(x => ({ seq: x.seq, opps: x.created, won: x.won, reps: x.nReps, verdict: x.cls.label })),
-    strategyPlays: S.strategy.map(p => ({ name: p.name, motion: p.motion, status: p.status, expected: p.expected })),
-    dataGaps: ["No Outreach activity feed (dials, connects, emails) unless imported: " + (S.activity.length ? "imported " + S.activity.length + " rows" : "none imported"), "No email open/click or intent data unless imported: " + (S.signals.length ? S.signals.length + " signals imported" : "none"), "Salesforce space has no Task, Event or Lead tables, so call notes and email bodies are not available", "Gong call summaries are not connected to this page"]
+    strategyPlays: S.strategy.map(p => ({ name: p.name, motion: p.motion, status: p.status, expectedQualifiedPerMonth: p.expected })),
+    dataGaps: ["Qualified meetings come only from imported Salesforce meeting reports until BI exposes Event records: " + (S.meetings.length ? S.meetings.length + " meetings imported" : "none imported"), "No email open/click or intent data unless imported: " + (S.signals.length ? S.signals.length + " signals imported" : "none"), "The Salesforce connector has no Task, Event or Lead tables, so call notes and email bodies are not available", "Gong call summaries are not connected to this page"]
   };
 }
-const ASK_RULES = `You are the SDR performance manager's analyst at DigiCert. Answer the manager's question using the DASHBOARD data first; call query_salesforce when you need records the dashboard does not hold (a specific account's history, a different time window, a breakdown). Keep each Salesforce question precise and self-contained; name tables and fields: sf_opportunity (BDR_REP_LOOKUP = SDR user id → join sf_user.NAMEX for the name; CREATEDDATE; STAGENAME; ISWON; ISCLOSED; AMOUNT_USD; LEADSOURCE; LEAD_SOURCE_TYPE; LASTACTIVITYDATE; DAYS_SINCE_LAST_ACTIVITY; HASOPENACTIVITY; HASOVERDUETASK; outreach_last_touch_sequence_c; outreach_last_touch_contact_c; mkto_si_last_sales_engagement_c; mkto_si_sales_last_replied_c; mkto_si_last_activity_by_sales_c), sf_account, sf_contact, sf_user, sf_opportunityhistory (stage changes over time). Always exclude deleted and test opportunities. "Engagement" means recent replies, recent sales engagement, intent signals and open activity. "No meeting booked" should be approximated as no SDR-sourced opportunity yet or opportunity still in an early stage, and say that you approximated it. For "last interactions" questions, use opportunity history, last activity dates, last sequence, last replied and last engagement fields, and say plainly that call notes and email bodies need the Gong and Salesforce Task feeds. Be concise: lead with the answer, then a short list. Name the numbers you used.`;
+const ASK_RULES = `You are the SDR performance manager's analyst at DigiCert. Answer the manager's question using the DASHBOARD data first; call query_salesforce when you need records the dashboard does not hold (a specific account's history, a different time window, a breakdown). Keep each Salesforce question precise and self-contained; name tables and fields: sf_opportunity (BDR_REP_LOOKUP = SDR user id → join sf_user.NAMEX for the name; CREATEDDATE; STAGENAME; ISWON; ISCLOSED; AMOUNT_USD; LEADSOURCE; LEAD_SOURCE_TYPE; LASTACTIVITYDATE; DAYS_SINCE_LAST_ACTIVITY; HASOPENACTIVITY; HASOVERDUETASK; outreach_last_touch_sequence_c; outreach_last_touch_contact_c; mkto_si_last_sales_engagement_c; mkto_si_sales_last_replied_c; mkto_si_last_activity_by_sales_c), sf_account, sf_contact, sf_user, sf_opportunityhistory (stage changes over time). Always exclude deleted and test opportunities. SDRs are measured only on qualified meetings and SDR-sourced opportunities against quarterly quota; meetings set is a benchmark. Qualified meetings are in the DASHBOARD data (imported Salesforce Event reports), not in query_salesforce. Hierarchy and segment fields: sf_user.MANAGERID / MANAGER, sales_rep_region_c; sf_opportunity.account_segment_c, OWNER_SEGMENT, REGION, DCP, primary_contact_c. "Engagement" means recent replies, recent sales engagement, intent signals and open activity. "No meeting booked" should be approximated as no SDR-sourced opportunity yet or opportunity still in an early stage, and say that you approximated it. For "last interactions" questions, use opportunity history, last activity dates, last sequence, last replied and last engagement fields, and say plainly that call notes and email bodies need the Gong and Salesforce Task feeds. Be concise: lead with the answer, then a short list. Name the numbers you used.`;
 async function ask() {
   const box = $("askBox"); const q = box?.value.trim(); if (!q || S.chatBusy) return;
   S.chat.push({ role: "user", content: q }); S.chatBusy = true; render();
@@ -1142,40 +1229,75 @@ function paintFu(out) {
 /* ---------- Goals ---------- */
 function viewGoals() {
   const v = el("div", { class: "view" }); const st = S.settings;
-  v.append(head("Goals & setup", "Targets, team and benchmarks", "Goals drive pace and activity math. Benchmarks are used for any rep without enough imported Outreach activity to compute their own rates."));
-  if (!S.db) v.append(el("div", { class: "banner warn", text: "Changes can't be saved in this view. Open the page in claude.ai to edit goals." }));
+  v.append(head("Goals & setup", "Quotas, team and benchmarks", "Each SDR carries two quarterly quotas: qualified meetings and opportunities. Meetings set is worked back from the qualified quota at the qualification benchmark."));
+  if (!S.db) v.append(el("div", { class: "banner warn", text: "Changes can't be saved in this view. Open the page in claude.ai to edit quotas." }));
   const save = () => saveLater("settings", () => dbSet("config/settings", { ...S.settings }));
   const numField = (id, label, get, set, step = 1, pct) => el("div", { class: "field" }, el("label", { for: id, text: label }), el("input", { class: "inp", id, type: "number", step, value: pct ? +(get() * 100).toFixed(2) : get(), onchange: (e) => { const n = num(e.target.value); if (n == null) return; set(pct ? n / 100 : n); save(); render(); } }));
+  // quota sheet paste
+  const ta = el("textarea", { class: "inp", id: "quotaPaste", placeholder: "Q4 goals\tOpportunities\tMeetings Qualified\tMeetings Set\nAlex Whitney - Manager\t0\t0\t0\nBrandis Smith - Ent\t25\t31\t-\n…", "aria-label": "Paste quota sheet" });
+  const regionIn = el("input", { class: "inp", id: "quotaRegion", value: st.defaultRegion || "", style: "width:120px", "aria-label": "Region for these reps" });
+  const prev = el("div", { class: "small muted" });
+  const parsed = () => parseQuotaSheet(ta.value);
+  ta.addEventListener("input", () => saveLater("qprev", () => { const rows = parsed(); prev.textContent = rows.length ? rows.length + " reps found: " + rows.map(r => r.name + " " + r.qQualGoal + "/" + r.qOppGoal).join(", ") : "No rep rows recognized yet. Copy the sheet including its header row."; }, 300));
+  const saveQ = el("button", { class: "btn primary sm", type: "button", onclick: async () => {
+    const rows = parsed(); if (!rows.length) { toast("Paste the quota sheet first"); return; }
+    saveQ.disabled = true; let ok = 0;
+    for (const r of rows) { const cur = S.repDocs[K(r.name)] || {}; if (await dbSet("reps/" + K(r.name), { ...cur, ...r, region: regionIn.value.trim() || cur.region || "", active: true })) ok++; }
+    toast("Saved quotas for " + ok + " reps"); saveQ.disabled = false; ta.value = ""; prev.textContent = "";
+  } }, "Save quotas");
+  v.append(el("div", { class: "panel" }, el("h2", { text: "Load this quarter's quota sheet" }),
+    el("p", { class: "small", style: "margin:0;color:var(--ink-2)", text: "Copy the rows from your quota spreadsheet, header included, and paste them here. Names like \"Taylor Smith - Ent RAMP\" set the segment and ramp flag; a \"- Manager\" row becomes the manager for the reps below it; total rows are skipped. Saving overwrites those reps' quotas." }),
+    ta, el("div", { class: "row" }, el("label", { for: "quotaRegion", class: "lbl", text: "Region" }), regionIn, saveQ), prev));
   v.append(el("div", { class: "panel" }, el("h2", { text: "Team settings" }), el("div", { class: "form-grid" },
-    numField("gMtg", "Default monthly meeting goal per rep", () => st.defaultMonthlyMeetingGoal, x => st.defaultMonthlyMeetingGoal = x),
-    numField("gDial", "Default weekly dial goal", () => st.defaultWeeklyDialGoal, x => st.defaultWeeklyDialGoal = x, 10),
-    numField("gEmail", "Default weekly email goal", () => st.defaultWeeklyEmailGoal, x => st.defaultWeeklyEmailGoal = x, 10),
-    numField("gTeam", "Team monthly meeting target (0 = sum of reps)", () => st.teamMonthlyMeetingTarget, x => st.teamMonthlyMeetingTarget = x),
+    numField("gQual", "Default qualified-meeting quota per rep (quarter)", () => st.defaultQuarterlyQualGoal, x => st.defaultQuarterlyQualGoal = x),
+    numField("gOpp", "Default opportunity quota per rep (quarter)", () => st.defaultQuarterlyOppGoal, x => st.defaultQuarterlyOppGoal = x),
+    numField("gTeam", "Team qualified-meeting target, quarter (0 = sum of reps)", () => st.teamQuarterlyQualTarget, x => st.teamQuarterlyQualTarget = x),
+    numField("gQr", "Meetings that qualify (%), benchmark", () => st.qualRate, x => st.qualRate = clamp(x, 0.05, 1), 1, true),
     numField("gRisk", "At-risk after (days idle)", () => st.atRiskDays, x => st.atRiskDays = clamp(x, 7, 120)),
     numField("gStall", "Stalled after (days idle)", () => st.stalledDays, x => st.stalledDays = clamp(x, 2, 60)),
-    numField("gMix", "Share of meetings from phone (%)", () => st.channelMix, x => st.channelMix = clamp(x, 0.05, 0.95), 5, true),
     el("div", { class: "field" }, el("label", { for: "gFy", text: "Fiscal year starts" }), el("select", { class: "inp", id: "gFy", onchange: (e) => { st.fyStartMonth = +e.target.value; save(); render(); } }, Array.from({ length: 12 }, (_, i) => el("option", { value: i + 1, selected: st.fyStartMonth === i + 1 ? true : null }, new Date(2026, i, 1).toLocaleDateString("en-US", { month: "long" })))))
-  ), el("h2", { text: "Benchmarks" }), el("div", { class: "form-grid" },
-    numField("bCr", "Dial → connect (%)", () => st.bench.connectRate, x => st.bench.connectRate = clamp(x, 0.005, 0.9), 0.5, true),
-    numField("bC2m", "Connect → meeting (%)", () => st.bench.connectToMeeting, x => st.bench.connectToMeeting = clamp(x, 0.005, 0.9), 1, true),
-    numField("bRr", "Email → reply (%)", () => st.bench.replyRate, x => st.bench.replyRate = clamp(x, 0.001, 0.9), 0.5, true),
-    numField("bR2m", "Reply → meeting (%)", () => st.bench.replyToMeeting, x => st.bench.replyToMeeting = clamp(x, 0.005, 0.95), 1, true))));
-  const names = repNames();
-  const repField = (n, k, w, step = 1, pct) => { const d = S.repDocs[slug(n)] || {}; const cfg = repCfg(n); const cur = { monthlyMeetingGoal: cfg.mtgGoal, weeklyDialGoal: cfg.dialGoal, weeklyEmailGoal: cfg.emailGoal, ramp: cfg.ramp }[k]; return el("input", { class: "inp n", type: "number", step, "aria-label": k + " for " + n, value: pct ? Math.round(cur * 100) : cur, style: w ? "width:" + w : null, onchange: (e) => { const x = num(e.target.value); if (x == null) return; dbSet("reps/" + slug(n), { ...d, name: n, [k]: pct ? clamp(x / 100, 0, 1.5) : x }); } }); };
-  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Roster and individual goals" }), el("div", { class: "row" },
-    el("span", { class: "small muted", text: Object.values(S.repDocs).some(d => d.active) ? "Only checked reps count toward team pace." : "No team picked yet, so every rep found in Salesforce counts." }),
+  )));
+  const names = repNames(); const qr = st.qualRate;
+  const upd = (n, patch) => dbSet("reps/" + K(n), { ...(S.repDocs[K(n)] || {}), name: S.repDocs[K(n)]?.name || n, ...patch });
+  const txt = (n, k, w) => el("input", { class: "inp", style: "width:" + w, "aria-label": k + " for " + n, value: S.repDocs[K(n)]?.[k] || "", onchange: (e) => upd(n, { [k]: e.target.value.trim() }) });
+  const nIn = (n, k, cur) => el("input", { class: "inp n", type: "number", "aria-label": k + " for " + n, value: cur, onchange: (e) => { const x = num(e.target.value); if (x != null) upd(n, { [k]: x }); } });
+  const cnt = (n) => sum((S.sf.repDaily || []).filter(r => K(r.rep) === K(n)), r => r.created);
+  const TQ = sum(teamReps(), n => repCfg(n).qualGoalQ), TO = sum(teamReps(), n => repCfg(n).oppGoalQ);
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Roster and quarterly quotas" }), el("div", { class: "row" },
+    el("span", { class: "small muted", text: "Team: " + fmtN(TQ) + " qualified meetings · " + fmtN(TO) + " opportunities · ≈" + fmtN(Math.ceil(TQ / qr)) + " meetings to set" }),
     el("button", { class: "btn sm", type: "button", onclick: addRepPrompt }, "Add rep"))),
     names.length ? table("roster", [
-      { key: "active", label: "My team", get: n => S.repDocs[slug(n)]?.active ? 1 : 0, cell: n => el("input", { type: "checkbox", "aria-label": "Include " + n, checked: S.repDocs[slug(n)]?.active ? true : null, onchange: (e) => dbSet("reps/" + slug(n), { ...(S.repDocs[slug(n)] || {}), name: n, active: e.target.checked }) }) },
+      { key: "active", label: "On team", get: n => S.repDocs[K(n)]?.active ? 1 : 0, cell: n => el("input", { type: "checkbox", "aria-label": "Include " + n, checked: S.repDocs[K(n)]?.active ? true : null, onchange: (e) => upd(n, { active: e.target.checked }) }) },
       { key: "name", label: "Rep", get: n => n, cell: n => n },
-      { key: "region", label: "Region", get: n => S.repDocs[slug(n)]?.region || "", cell: n => el("input", { class: "inp", style: "width:110px", "aria-label": "Region for " + n, value: S.repDocs[slug(n)]?.region || "", onchange: (e) => dbSet("reps/" + slug(n), { ...(S.repDocs[slug(n)] || {}), name: n, region: e.target.value }) }) },
-      { key: "m", label: "Mtgs / mo", num: true, sortable: false, cell: n => repField(n, "monthlyMeetingGoal") },
-      { key: "d", label: "Dials / wk", num: true, sortable: false, cell: n => repField(n, "weeklyDialGoal", null, 10) },
-      { key: "e", label: "Emails / wk", num: true, sortable: false, cell: n => repField(n, "weeklyEmailGoal", null, 10) },
-      { key: "r", label: "Ramp %", num: true, sortable: false, cell: n => repField(n, "ramp", null, 5, true) },
-      { key: "opps", label: "SDR opps, 120d", num: true, get: n => sum((S.sf.repDaily || []).filter(r => r.rep === n), r => r.created), cell: n => fmtN(sum((S.sf.repDaily || []).filter(r => r.rep === n), r => r.created)) }
-    ], names, { sort: "opps" }) : (sfBlock("repDaily", "your SDR roster") || el("div", { class: "empty", text: "No reps yet." }))));
+      { key: "manager", label: "Manager", get: n => repCfg(n).manager, cell: n => txt(n, "manager", "130px") },
+      { key: "region", label: "Region", get: n => repCfg(n).region, cell: n => txt(n, "region", "80px") },
+      { key: "segment", label: "Segment", get: n => repCfg(n).segment, cell: n => txt(n, "segment", "130px") },
+      { key: "ramping", label: "Ramping", get: n => repCfg(n).ramping ? 1 : 0, cell: n => el("input", { type: "checkbox", "aria-label": "Ramping: " + n, checked: repCfg(n).ramping ? true : null, onchange: (e) => upd(n, { ramping: e.target.checked }) }) },
+      { key: "q", label: "Qual mtgs / qtr", num: true, get: n => repCfg(n).qualGoalQ, cell: n => nIn(n, "qQualGoal", repCfg(n).qualGoalQ) },
+      { key: "o", label: "Opps / qtr", num: true, get: n => repCfg(n).oppGoalQ, cell: n => nIn(n, "qOppGoal", repCfg(n).oppGoalQ) },
+      { key: "set", label: "Mtgs to set", num: true, sortable: false, cell: n => el("span", { class: "muted tnum", text: fmtN(Math.ceil(repCfg(n).qualGoalQ / qr)) }) },
+      { key: "opps", label: "SDR opps, 120d", num: true, get: cnt, cell: n => fmtN(cnt(n)) }
+    ], names, { sort: "name", dir: 1 }) : (sfBlock("repDaily", "your SDR roster") || el("div", { class: "empty", text: "No reps yet. Paste your quota sheet above." }))));
   return v;
+}
+const SEG = { ent: "Enterprise", corp: "Corporate", inb: "Inbound", "corp/inb": "Corporate / Inbound", com: "Commercial" };
+function parseQuotaSheet(text) {
+  const out = []; let order = ["opps", "qual", "set"]; let manager = "";
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const c = line.split("\t").length > 1 ? line.split("\t") : line.split(/,|\s{2,}/);
+    const cells = c.map(x => x.replace(/^"|"$/g, "").trim());
+    if (!cells.some(Boolean)) continue;
+    const low = cells.join(" ").toLowerCase();
+    if (/opportunit/.test(low) && /qualif/.test(low)) { order = cells.slice(1).map(x => /opportunit/i.test(x) ? "opps" : /qualif/i.test(x) ? "qual" : /set/i.test(x) ? "set" : null); continue; }
+    const first = cells[0] || ""; if (!first || /total/i.test(first) || /^\d+$/.test(first)) continue;
+    const m = first.match(/^(.+?)\s+[-–]\s+(.+)$/); const name = (m ? m[1] : first).trim(); const tag = m ? m[2].trim() : "";
+    if (/manager|director|\bvp\b|lead$/i.test(tag)) { manager = name; continue; }
+    const vals = {}; cells.slice(1).forEach((x, i) => { const k = order[i]; if (k && vals[k] == null) vals[k] = num(x); });
+    if (vals.opps == null && vals.qual == null) continue;
+    const ramping = /\bramp/i.test(tag); const segRaw = tag.replace(/\bramp(ing)?\b/i, "").trim();
+    out.push({ name, segment: SEG[segRaw.toLowerCase()] || segRaw, ramping, qOppGoal: vals.opps ?? 0, qQualGoal: vals.qual ?? 0, manager });
+  }
+  return out;
 }
 function addRepPrompt(e) {
   const btn = e.currentTarget; const box = el("span", { class: "row" }); const i = el("input", { class: "inp", placeholder: "Full name as in Salesforce", style: "width:220px", "aria-label": "New rep name" });
@@ -1185,21 +1307,20 @@ function addRepPrompt(e) {
 
 /* ---------- Data sources ---------- */
 const SOURCES = [
-  { key: "sfdc-opps", name: "Salesforce opportunities (SDR-sourced, attribution, activity dates)", status: "live", unlocks: "Pace (as meeting proxy), pipeline, sequence attribution, hit list, at-risk", ask: "Live through the Salesforce MCP connector. Fields used: BDR_REP_LOOKUP, CREATEDDATE, ISWON, AMOUNT_USD/ACV, LEADSOURCE, LEAD_SOURCE_TYPE, LASTACTIVITYDATE, DAYS_SINCE_LAST_ACTIVITY, HASOPENACTIVITY, HASOVERDUETASK, outreach_last_touch_sequence_c, outreach_last_touch_contact_c, mkto_si_last_sales_engagement_c, mkto_si_sales_last_replied_c.", owner: "—" },
-  { key: "outreach-activity", name: "Outreach activity by rep (dials, connects, emails, replies, meetings)", status: "missing", interim: "activity", unlocks: "Dials, emails and connect-rate KPIs, each rep's own conversion rates, true activity math", ask: "Daily or weekly table in lake_prod (or an Outreach MCP connector) with: rep (Outreach user + email + SFDC user id), date, calls_made, calls_connected, call_dispositions, emails_delivered, emails_opened, emails_clicked, emails_replied, meetings_booked (Outreach Meetings), linkedin_tasks_completed. Refresh at least daily.", owner: "Ops (Outreach admin) + BI" },
-  { key: "outreach-sequences", name: "Outreach sequence and step performance", status: "missing", interim: "seqstats", unlocks: "Open, reply and meeting rates per sequence; spot sequences with volume but no pipeline", ask: "Table per sequence (and per step) with: sequence_id, sequence_name, owner, enabled, tags, active_prospects, total_prospects, delivered, opened, clicked, replied, positive_replied, bounced, opted_out, meetings_booked, finished, last_used_at.", owner: "Ops (Outreach admin) + BI" },
-  { key: "meetings", name: "Meetings booked and held", status: "dq", unlocks: "Real meetings-booked pace instead of the opportunity proxy; show-rate and no-show follow-up", ask: "MEETING_DATE and MEETING_HELD_DATE on sf_opportunity are almost never filled. Either enforce them at lead pass, or expose Outreach Meetings / Chili Piper bookings (booked_at, meeting_at, held/no-show, SDR, account, contact) in the space.", owner: "Sales Ops" },
-  { key: "sfdc-activity", name: "Salesforce Task and Event tables", status: "missing", unlocks: "\"Summarize the last 3 interactions\" with real call notes and emails; account-level at-risk", ask: "Add sf_task and sf_event (WhoId, WhatId, AccountId, OwnerId, ActivityDate, Type, Subject, CallDisposition, CallDurationInSeconds, Description, Outreach sequence fields) to the Finance Salesforce Analytics genie space, or a separate SDR space.", owner: "BI (Databricks genie space owner)" },
-  { key: "sfdc-leads", name: "Salesforce Leads and Campaign Members", status: "missing", unlocks: "New inbound leads in the Power Hour before they convert; campaign response to meeting conversion", ask: "Add sf_lead (Status, LeadSource, CreatedDate, OwnerId, ConvertedDate, ConvertedOpportunityId, MQL date, routing fields) and sf_campaignmember (CampaignId, Status, FirstRespondedDate) to the space.", owner: "BI + Marketing Ops" },
+  { key: "sfdc-opps", name: "Salesforce opportunities (SDR-sourced, attribution, activity dates)", status: "live", unlocks: "The opportunity quota, pipeline, sequence attribution, hit list, at-risk", ask: "Live through the Salesforce MCP connector, a Databricks Genie space over lake_prod.salesforce. Fields used: BDR_REP_LOOKUP, CREATEDDATE, ISWON, AMOUNT_USD/ACV, LEADSOURCE, LEAD_SOURCE_TYPE, LASTACTIVITYDATE, DAYS_SINCE_LAST_ACTIVITY, HASOPENACTIVITY, HASOVERDUETASK, outreach_last_touch_sequence_c, outreach_last_touch_contact_c, mkto_si_last_sales_engagement_c, mkto_si_sales_last_replied_c.", owner: "—" },
+  { key: "meetings", name: "Qualified meetings (Salesforce Event records)", status: "missing", interim: "meetings", unlocks: "The qualified-meeting quota live for every viewer: meetings set and attended, Qualified Meeting Outcome, qualified-to-opportunity conversion, the weekly not-converted report", ask: "Add the Event data behind the Qualified Mtg Databricks dashboard (Meeting Stage, Qualified Meeting Outcome, Qualified Meeting count, right person, current solution, use case, business pain, WhoId, WhatId/Opportunity, Assigned SDR, AM) to the Salesforce Genie space, or publish a Genie space over that dashboard's datasets and add it as a claude.ai connector. Opportunity MEETING_DATE / MEETING_HELD_DATE are almost never filled, so they can't stand in.", owner: "BI (Hemant Singh, Qualified Mtg dashboard)" },
+  { key: "quota", name: "SDR quota plan of record", status: "manual", unlocks: "Pace against quota", ask: "Loaded on the Goals tab from the quarterly quota sheet (qualified meetings and opportunities per SDR). If quotas also live in Anaplan or a Databricks table, exposing that table makes them automatic.", owner: "SDR leadership; Sales Ops for Anaplan" },
+  { key: "sfdc-leads", name: "Salesforce Leads and Campaign Members", status: "missing", unlocks: "New inbound leads in the Power Hour before they convert; lead routing per rep; campaign-response-to-meeting conversion", ask: "Add sf_lead (Status, LeadSource, CreatedDate, OwnerId, ConvertedDate, ConvertedOpportunityId, MQL date, routing fields) and sf_campaignmember (CampaignId, Status, FirstRespondedDate) to the space.", owner: "BI + Marketing Ops" },
+  { key: "sfdc-activity", name: "Salesforce Tasks", status: "missing", unlocks: "\"Summarize the last 3 interactions\" with real call notes and emails", ask: "Add sf_task (WhoId, WhatId, AccountId, OwnerId, ActivityDate, Type, Subject, CallDisposition, Description, Outreach sequence fields) to the Genie space.", owner: "BI" },
   { key: "intent", name: "Intent and website-visit signals", status: "missing", interim: "signals", unlocks: "High-intent accounts in the hit list, engagement score boost, \"call now\" triggers", ask: "Account-level feed (ZoomInfo intent / 6sense / Bombora / Marketo web activity): account name + SFDC account id, signal type, topic, score, first_seen, last_seen. Daily.", owner: "Marketing Ops + BI" },
+  { key: "outreach-sequences", name: "Outreach sequence and step performance", status: "missing", interim: "seqstats", unlocks: "Open, reply and meeting rates per sequence next to the pipeline each one produced", ask: "Table per sequence (and per step) with: sequence_id, sequence_name, owner, enabled, active_prospects, delivered, opened, clicked, replied, positive_replied, meetings_booked, last_used_at.", owner: "Ops (Outreach admin) + BI" },
   { key: "gong", name: "Gong call summaries", status: "auth", unlocks: "Interaction summaries and coaching from real calls", ask: "The Gong Call Summaries connector exists in claude.ai but isn't authorized. Each manager signs in from claude.ai Settings → Connectors; then this page can be extended to call it.", owner: "You (sign-in), then Claude to wire it up" },
-  { key: "quota", name: "SDR quota and ramp plan of record", status: "manual", unlocks: "Pace against the official number instead of goals typed into this page", ask: "A table of SDR, period, meeting quota, pipeline quota, ramp %, territory, manager. Until then, set goals on the Goals tab.", owner: "Sales Ops / Comp" },
-  { key: "pipeline-field", name: "Pipeline value on SDR-sourced opportunities", status: "dq", unlocks: "Accurate pipeline per rep and per sequence", ask: "AMOUNT_USD comes back empty on many SDR-sourced opportunities. Confirm which field (ACV, NNACV, Amount) is the SDR pipeline metric of record and that it is populated at creation.", owner: "Sales Ops + BI" }
+  { key: "pipeline-field", name: "Pipeline value on SDR-sourced opportunities", status: "dq", unlocks: "Accurate pipeline per rep and per sequence", ask: "AMOUNT_USD comes back empty on many SDR-sourced opportunities, and $0 opportunities are common. Confirm which field (ACV, NNACV, Amount) is the SDR pipeline metric of record and that it is populated at creation.", owner: "Sales Ops + BI" }
 ];
 const STATUS_META = { live: ["live", "Live"], missing: ["missing", "Needs Ops/BI"], dq: ["manual", "Data quality"], auth: ["import", "Needs your sign-in"], manual: ["manual", "Manual for now"] };
 const IMPORTS = {
-  activity: { title: "Outreach activity", coll: "activity", header: "rep,week_start,dials,connects,emails,replies,meetings_booked", help: "One row per rep per week. Export from Outreach Reports → Activity, grouped by user and week.",
-    map: (r) => { const rep = pick(r, "rep", "user", "owner", "name", "sdr"); const wk = parseDay(pick(r, "week_start", "week", "date", "day")); if (!rep || !wk) return null; const w = iso(weekStart(dayDate(wk))); const n = (...k) => num(pick(r, ...k)); return { id: slug(rep) + "_" + w, doc: { rep: String(rep).trim(), week: w, dials: n("dials", "calls", "calls_made") ?? 0, connects: n("connects", "connected", "calls_connected", "conversations") ?? 0, emails: n("emails", "emails_sent", "emails_delivered", "delivered") ?? 0, replies: n("replies", "emails_replied", "replied") ?? 0, meetings: n("meetings_booked", "meetings", "meetings_set"), held: n("meetings_held", "held") } }; } },
+  meetings: { title: "Meetings (Salesforce qualified-meetings report)", coll: "meetings", header: "sdr,meeting_date,meeting_stage,qualified_outcome,qualified,account,contact,opportunity,ae", help: "One row per meeting. Export your qualified meetings & disposition report from Salesforce as CSV (Assigned, Start Date, Meeting Stage, Qualified Meeting Outcome, Qualified Meeting count, Account, Name, Opportunity, AM). Re-importing updates matching rows.",
+    map: (r) => { const sdr = pick(r, "sdr", "assigned", "assigned_to", "sdr_name", "event_owner", "owner", "created_by"); const d = parseDay(pick(r, "meeting_date", "start_date", "start", "start_date_time", "date", "activity_date")); if (!sdr || !d) return null; const acct = pick(r, "account", "account_name", "company", "related_to") || ""; const contact = pick(r, "contact", "name", "contact_name", "attendee") || ""; const q = pick(r, "qualified", "qualified_meeting_count", "qualified_meetin_count", "qualified_count", "qualified_meeting"); return { id: slug(sdr + "-" + d + "-" + acct + "-" + contact).slice(0, 140), doc: { sdr: String(sdr).trim(), date: d, stage: String(pick(r, "meeting_stage", "stage", "status") || ""), outcome: String(pick(r, "qualified_outcome", "qualified_meeting_outcome", "disposition", "outcome") || ""), qualified: q == null || q === "" ? null : String(q), account: String(acct), contact: String(contact), opportunity: String(pick(r, "opportunity", "opportunity_name", "related_opportunity", "opp") || ""), ae: String(pick(r, "ae", "am", "account_manager", "assigned_am", "account_owner") || "") } }; } },
   seqstats: { title: "Outreach sequence stats", coll: "seqstats", header: "sequence,owner,enabled,prospects,delivered,opened,clicked,replied,meetings", help: "One row per sequence. Export from Outreach Sequences → table view.",
     map: (r) => { const name = pick(r, "sequence", "sequence_name", "name"); if (!name) return null; const n = (...k) => num(pick(r, ...k)); return { id: slug(name), doc: { name: String(name).trim(), owner: pick(r, "owner") || "", enabled: truthy(pick(r, "enabled", "active")), prospects: n("prospects", "active_prospects", "total_prospects"), delivered: n("delivered", "emails_delivered"), opened: n("opened", "opens"), clicked: n("clicked", "clicks"), replied: n("replied", "replies"), meetings: n("meetings", "meetings_booked") } }; } },
   signals: { title: "Account signals (intent, web visits, opens, clicks)", coll: "signals", header: "account,type,topic,score,date", help: "One row per account signal. Type is intent, web_visit, email_open, email_click or similar. Score 0–100.",
@@ -1225,7 +1346,7 @@ function viewSources() {
     tile("Live", fmtN(counts.live), srcTag("live", "Salesforce MCP")),
     tile("Bridged by CSV import", fmtN(counts.interim), srcTag("import", "until feeds land")),
     tile("Open asks", fmtN(counts.needs), srcTag("missing", "Ops / BI / sign-in")),
-    tile("Imported rows", fmtN(S.activity.length + S.seqStats.length + S.signals.length), [S.activity.length + " activity", S.seqStats.length + " sequences", S.signals.length + " signals"].join(" · "))
+    tile("Imported rows", fmtN(S.meetings.length + S.seqStats.length + S.signals.length), [S.meetings.length + " meetings", S.seqStats.length + " sequences", S.signals.length + " signals"].join(" · "))
   ));
   v.append(el("div", { class: "row" },
     el("button", { class: "btn primary", type: "button", onclick: (e) => copyText(opsAskMarkdown(), e.currentTarget) }, "Copy Ops/BI request"),
@@ -1268,7 +1389,7 @@ function auditPanel() {
     table("audit", [{ key: "f", label: "Field", get: x => x[0], cell: x => x[0] }, { key: "n", label: "Filled", num: true, get: x => num(pick(r, x[1])), cell: x => fmtN(num(pick(r, x[1]))) }, { key: "p", label: "Fill rate", num: true, get: x => x[2] ? (num(pick(r, x[1])) || 0) / x[2] : null, cell: x => { const p = x[2] ? (num(pick(r, x[1])) || 0) / x[2] : null; return el("span", { class: "pill " + (p == null ? "" : p >= 0.7 ? "good" : p >= 0.3 ? "warn" : "crit"), text: fmtPct(p, 1) }); } }, { key: "b", label: "Of", sortable: false, cell: x => x[2] === sdr ? "SDR opps" : "all opps" }], items));
 }
 function importCard(key, m) {
-  const n = { activity: S.activity.length, seqstats: S.seqStats.length, signals: S.signals.length }[key];
+  const n = { meetings: S.meetings.length, seqstats: S.seqStats.length, signals: S.signals.length }[key];
   const ta = el("textarea", { class: "inp", id: "imp-" + key, placeholder: m.header + "\n…", "aria-label": m.title + " CSV" });
   const status = el("div", { class: "small muted" });
   const file = el("input", { type: "file", accept: ".csv,text/csv,.tsv,text/plain", id: "file-" + key, "aria-label": "Choose CSV for " + m.title, onchange: async (e) => { const f = e.target.files?.[0]; if (f) { ta.value = await f.text(); preview(); } } });
@@ -1291,17 +1412,21 @@ function importCard(key, m) {
 }
 
 /* ============================== router & render ============================== */
-const RENDER = { pace: viewPace, reps: viewReps, "power-hour": viewPowerHour, "at-risk": viewAtRisk, sequences: viewSequences, strategy: viewStrategy, ask: viewAsk, "follow-ups": viewFollowups, goals: viewGoals, sources: viewSources };
+const RENDER = { pace: viewPace, meetings: viewMeetings, reps: viewReps, "power-hour": viewPowerHour, "at-risk": viewAtRisk, sequences: viewSequences, strategy: viewStrategy, ask: viewAsk, "follow-ups": viewFollowups, goals: viewGoals, sources: viewSources };
 function paintTabs() {
   const sig = signalIndex();
-  const callNow = (S.sf.hitList || []).filter(o => !S.rep || o.rep === S.rep).filter(o => scoreOpp(o, sig.get(normCo(o.account))).nba.k === "call").length;
-  const risk = (S.sf.atRisk || []).filter(o => (!S.rep || o.rep === S.rep) && (o.idle ?? 0) > S.settings.atRiskDays).length;
-  $("tabs").replaceChildren(...VIEWS.map(([k, l]) => el("a", { class: "tab", href: "#" + k, "aria-current": S.view === k ? "page" : null }, l, k === "power-hour" && callNow ? el("span", { class: "cnt", text: callNow }) : null, k === "at-risk" && risk ? el("span", { class: "cnt", text: risk }) : null)));
+  const callNow = (S.sf.hitList || []).filter(o => inScope(o.rep)).filter(o => scoreOpp(o, sig.get(normCo(o.account))).nba.k === "call").length;
+  const risk = (S.sf.atRisk || []).filter(o => inScope(o.rep) && (o.idle ?? 0) > S.settings.atRiskDays).length;
+  const clk = periodClock(S.period); const openQ = S.meetings.filter(m => inScope(m.sdr) && inRange(m.date, clk) && isQualified(m) && !isConverted(m)).length;
+  $("tabs").replaceChildren(...VIEWS.map(([k, l]) => el("a", { class: "tab", href: "#" + k, "aria-current": S.view === k ? "page" : null }, l, k === "power-hour" && callNow ? el("span", { class: "cnt", text: callNow }) : null, k === "at-risk" && risk ? el("span", { class: "cnt", text: risk }) : null, k === "meetings" && openQ ? el("span", { class: "cnt", title: "Qualified, not yet an opportunity", text: openQ }) : null)));
 }
 function paintRepFilter() {
-  const sel = $("repFilter"); const names = teamReps(); const cur = S.rep;
-  const want = ["", ...names].join("|"); if (sel.dataset.k === want && sel.value === cur) return;
-  sel.replaceChildren(el("option", { value: "" }, "Whole team"), ...names.map(n => el("option", { value: n }, n))); sel.dataset.k = want; sel.value = names.includes(cur) ? cur : "";
+  const sel = $("repFilter"); const names = teamReps(); const cfgs = names.map(repCfg);
+  const uniq = (f) => [...new Set(cfgs.map(f).filter(Boolean))].sort();
+  const groups = [["Teams", "mgr", uniq(c => c.manager)], ["Segments", "seg", uniq(c => c.segment)], ["Regions", "geo", uniq(c => c.region)], ["Reps", "rep", names]];
+  const want = JSON.stringify(groups) + "|" + S.scope; if (sel.dataset.k === want) return;
+  sel.replaceChildren(el("option", { value: "all" }, "Whole team"), ...groups.filter(g => g[2].length).map(([l, p, vals]) => el("optgroup", { label: l }, vals.map(x => el("option", { value: p + ":" + x }, (p === "mgr" ? x + "'s team" : x))))));
+  sel.dataset.k = want; sel.value = S.scope; if (sel.value !== S.scope) { const p = scopeParts(); if (p.k !== "all") sel.append(el("option", { value: S.scope }, p.v)); sel.value = S.scope; }
 }
 function bgRender() { if (S.view === "follow-ups" || (S.view === "ask" && $("askBox")?.value)) { paintTabs(); paintRepFilter(); return; } render(); }
 let renderQueued = false;
@@ -1323,10 +1448,10 @@ function route() { const h = location.hash.replace("#", ""); S.view = RENDER[h] 
 
 /* ============================== boot ============================== */
 (function boot() {
-  S.period = lsGet("period") || "month"; S.rep = lsGet("rep") || "";
+  S.period = lsGet("period") || "quarter"; S.scope = lsGet("scope") || "all"; { const p = scopeParts(); S.rep = p.k === "rep" ? p.v : ""; }
   $("period").value = S.period;
   $("period").addEventListener("change", (e) => { S.period = e.target.value; lsSet("period", S.period); render(); });
-  $("repFilter").addEventListener("change", (e) => { S.rep = e.target.value; lsSet("rep", S.rep); render(); });
+  $("repFilter").addEventListener("change", (e) => setScope(e.target.value));
   $("refreshBtn").addEventListener("click", () => loadAll(Object.values(S.sfStatus).some(s => s.state === "ok")));
   window.addEventListener("hashchange", route);
   loadSfCache(); paintSfState(); route();

@@ -14,8 +14,10 @@ What's live, what's bridged by CSV, and what Ops/BI still need to build: see [OP
 
 ## How the numbers work
 
-- **Meetings booked:** taken from imported Outreach activity for any rep who has it. Otherwise the rep's SDR-sourced opportunities (`BDR_REP_LOOKUP`) stand in, because `MEETING_DATE` isn't filled in Salesforce.
-- **Pace:** actual ÷ (goal × share of business days elapsed). Ahead ≥ 105%, on pace ≥ 90%, behind ≥ 70%, at risk below that.
-- **Activity math:** meetings still needed per day are converted to dials and emails a day using the phone/email split set on the Goals tab. The conversion rates are the rep's own when they have 8 weeks of imported Outreach activity (connect and reply rates measured directly, meeting conversion scaled to their actual meetings). Otherwise the benchmarks set on the Goals tab are used.
+- **Quota is two numbers per SDR per quarter:** qualified meetings and SDR-sourced opportunities. Load them on the Goals tab by pasting the quarterly quota sheet. A "- Manager" row sets the manager for the reps below it, "Ent / Corp / Inb" sets the segment, and "RAMP" marks a rep as ramping.
+- **Opportunities:** live from Salesforce, counting opportunities created in the period with the SDR in `BDR_REP_LOOKUP`.
+- **Qualified meetings:** these come from Salesforce Event records (Meeting Stage, Qualified Meeting Outcome), which the Salesforce connector can't see yet. Until BI exposes them, import the qualified-meetings Salesforce report as CSV on the Data sources tab. A meeting counts as qualified when its Qualified Meeting count is 1, or when its outcome starts with "Good Lead".
+- **Meetings to set:** a planning benchmark, not a quota. It is the qualified meetings still needed ÷ the qualification rate: 80% by default (editable on the Goals tab), or the rep's own rate once they have 8+ imported meetings.
+- **Pace:** actual ÷ (quota × share of business days elapsed). Ahead ≥ 105%, on pace ≥ 90%, behind ≥ 70%, at risk below that. A rep's overall status is the worse of their two quotas.
+- **Roll-ups:** the header selector scopes every tab to the whole team, one manager's team, a segment, a region or a single rep. The Pace tab rolls quota up by segment, manager or region.
 - **Sequence verdicts (180 days):** *Staple* means top-quartile opportunity volume used by 3+ reps. *Underused* means a win rate at least 25% above the team's with only 1–2 reps running it. *Low yield* means a win rate under half the team's. *Gone quiet* means no new opportunity in 60 days.
-- **Engagement score (0–100):** recent reply (up to 30), recent sales engagement (up to 20), inbound source (15), new in the last 7 days (10), imported intent (up to 25), open activity (5), overdue task (5).

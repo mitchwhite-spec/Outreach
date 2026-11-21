@@ -15,23 +15,22 @@ Findings from a field audit of `sf_opportunity` (opportunities created Nov 2025 
 
 Re-run the audit any time from **Data sources → Run Salesforce field audit**.
 
-## 1. Outreach activity by rep (needs Ops + BI)
-- **Unlocks:** dials, emails and connect-rate KPIs; each rep's own conversion rates; true activity math.
-- **Ask:** a daily or weekly table in `lake_prod` (or an Outreach MCP connector) with rep (Outreach user, email, SFDC user id), date, calls_made, calls_connected, call_dispositions, emails_delivered, emails_opened, emails_clicked, emails_replied, meetings_booked (Outreach Meetings), linkedin_tasks_completed. Refresh at least daily.
-- **Until then:** CSV import (`csv-templates/outreach-activity.csv`).
+## 1. Qualified meetings: Salesforce Event records (top priority; owner: BI, Hemant Singh)
+- **Why:** SDRs are measured and comped on qualified meetings and opportunities. Opportunities are live already. Qualified meetings are not, because the Salesforce Genie space has no Event table, and `MEETING_DATE` / `MEETING_HELD_DATE` on opportunities are almost never filled.
+- **Ask:** add the Event data behind the Qualified Mtg Databricks dashboard (Meeting Stage, Qualified Meeting Outcome, Qualified Meeting count, right person/influencer, current solution, use case, business pain, WhoId, WhatId/Opportunity, assigned SDR, AM) to the Salesforce Genie space. Or publish a Genie space over that dashboard's datasets and add it to claude.ai as a connector, the way Salesforce MCP is set up.
+- **Until then:** import the qualified-meetings Salesforce report as CSV (`csv-templates/meetings.csv`).
 
 ## 2. Outreach sequence and step performance (needs Ops + BI)
-- **Unlocks:** open, reply and meeting rates per sequence; finds sequences with volume but no pipeline.
-- **Ask:** a table per sequence (and per step) with sequence_id, sequence_name, owner, enabled, tags, active_prospects, total_prospects, delivered, opened, clicked, replied, positive_replied, bounced, opted_out, meetings_booked, finished, last_used_at.
+- **Unlocks:** open, reply and meeting rates per sequence, shown next to the pipeline each one produced.
+- **Ask:** a table per sequence (and per step) with sequence_id, sequence_name, owner, enabled, active_prospects, delivered, opened, clicked, replied, positive_replied, meetings_booked, last_used_at.
 - **Until then:** CSV import (`csv-templates/outreach-sequence-stats.csv`).
 
-## 3. Meetings booked and held (needs a Sales Ops data-quality fix)
-- **Unlocks:** real meetings-booked pace instead of the SDR-sourced-opportunity proxy; show rate; no-show follow-up.
-- **Ask:** enforce `MEETING_DATE` / `MEETING_HELD_DATE` at lead pass, or expose Outreach Meetings / Chili Piper bookings (booked_at, meeting_at, held or no-show, SDR, account, contact) in the space.
+## 3. Quota plan of record
+- **Today:** loaded on the Goals tab from the quarterly quota sheet. If quotas also live in Anaplan or a Databricks table, exposing that table would make this automatic.
 
-## 4. Salesforce Task and Event tables (needs BI)
+## 4. Salesforce Tasks (needs BI)
 - **Unlocks:** "Summarize the last 3 interactions with [Account]" from real call notes and emails; account-level at-risk.
-- **Ask:** add `sf_task` and `sf_event` (WhoId, WhatId, AccountId, OwnerId, ActivityDate, Type, Subject, CallDisposition, CallDurationInSeconds, Description, Outreach sequence fields) to the genie space, or stand up a separate SDR space.
+- **Ask:** add `sf_task` (WhoId, WhatId, AccountId, OwnerId, ActivityDate, Type, Subject, CallDisposition, CallDurationInSeconds, Description, Outreach sequence fields) to the genie space, or stand up a separate SDR space.
 
 ## 5. Salesforce Leads and Campaign Members (needs BI + Marketing Ops)
 - **Unlocks:** new inbound leads in the Power Hour before they convert; campaign-response-to-meeting conversion.
