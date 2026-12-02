@@ -200,6 +200,11 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; }
 .src-card code, code { font-family: var(--font-mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 .tip { position: fixed; pointer-events: none; z-index: 50; background: var(--ink); color: var(--surface); font-size: 12px; padding: 6px 9px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, calc(-100% - 10px)); }
 .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 9px 14px; border-radius: var(--r-md); font-size: 13px; z-index: 60; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: var(--surface); }
+.seg button { border: 0; background: none; padding: 8px 16px; font-weight: 600; font-size: 13.5px; color: var(--ink-2); cursor: pointer; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-selected="true"] { background: var(--ink); color: var(--surface); }
+.seg .cnt { font-weight: 500; opacity: .75; margin-left: 6px; }
 .mix { display: flex; height: 10px; border-radius: 999px; overflow: hidden; gap: 2px; background: var(--surface); }
 .mix i { display: block; height: 100%; }
 @media (max-width: 560px) {
@@ -480,7 +485,7 @@ function subscribe() {
   const coll = (name, fn) => db.collection(name).onSnapshot(s => { fn(s.docs.map(d => ({ _id: d.id, ...d.data() }))); S.dbReady = true; bgRender(); }, err(name));
   coll("reps", (a) => { S.repDocs = Object.fromEntries(a.map(r => [r._id, r])); });
   coll("meetings", (a) => { S.meetings = a; });
-  coll("seqstats", (a) => { S.seqStats = a; });
+  coll("seqsnap", (a) => { const meta = a.find(d => d._id === "meta") || null; const chunks = a.filter(d => /^c\d+$/.test(d._id)).sort((x, y) => +x._id.slice(1) - +y._id.slice(1)); S.seqMeta = meta; S.seqStats = meta ? chunks.slice(0, meta.chunks).flatMap(d => Array.isArray(d.rows) ? d.rows : []) : []; });
   coll("signals", (a) => { S.signals = a; });
   coll("strategy", (a) => { S.strategy = a.sort((x, y) => (x.order ?? 0) - (y.order ?? 0)); });
   coll("sources", (a) => { S.sources = Object.fromEntries(a.map(r => [r._id, r])); });
@@ -642,36 +647,80 @@ function nextAction(o, x) {
 }
 function nbaPill(n) { return el("span", { class: "nba " + n.k, title: n.r }, n.a); }
 
-function seqAgg() {
-  const rows = S.sf.seqRep || []; const m = new Map();
-  for (const r of rows) {
-    const c = m.get(r.seq) || { seq: r.seq, created: 0, won: 0, open: 0, pipe: 0, reps: new Set(), last: null, byRep: [] };
-    c.created += r.created; c.won += r.won; c.open += r.open; c.pipe += r.pipe; if (r.rep && r.rep !== "Unassigned") c.reps.add(r.rep);
-    if (r.last && (!c.last || r.last > c.last)) c.last = r.last; c.byRep.push(r); m.set(r.seq, c);
-  }
-  const list = [...m.values()];
-  const totC = sum(list, x => x.created), totW = sum(list, x => x.won);
-  const teamWR = totC ? totW / totC : 0;
-  const sorted = list.map(x => x.created).sort((a, b) => a - b);
-  const p75 = sorted.length ? sorted[Math.floor(sorted.length * 0.75)] : 0;
-  const stats = new Map(S.seqStats.map(s => [slug(s.name), s]));
-  for (const x of list) {
-    x.wr = x.created ? x.won / x.created : null; x.nReps = x.reps.size; x.stat = stats.get(slug(x.seq)) || null;
-    const stale = x.last && daysAgo(x.last) > 60;
-    if (stale) x.cls = { k: "", label: "Gone quiet", tip: "No new opportunities in 60+ days." };
-    else if (x.created >= Math.max(5, p75) && x.nReps >= 3) x.cls = { k: "good", label: "Staple", tip: "High output and used across the team." };
-    else if (x.created >= 3 && x.wr != null && x.wr >= Math.max(teamWR * 1.25, teamWR + 0.05) && x.nReps <= 2) x.cls = { k: "info", label: "Underused", tip: "Converts above the team rate but only 1–2 reps run it." };
-    else if (x.created >= 5 && x.wr != null && x.wr < teamWR * 0.5) x.cls = { k: "crit", label: "Low yield", tip: "Creates opportunities that rarely close. Review the targeting." };
-    else x.cls = { k: "", label: "Steady", tip: "Average performance." };
-  }
-  for (const s of S.seqStats) if (!m.has(s.name) && ![...m.keys()].some(k => slug(k) === slug(s.name))) {
-    const del = num(s.delivered) || 0; const mt = num(s.meetings) || 0; const pros = num(s.prospects) || 0;
-    list.push({ seq: s.name, created: 0, won: 0, open: 0, pipe: 0, reps: new Set(), nReps: 0, last: null, wr: null, byRep: [], stat: s, cls: pros > 0 && mt === 0 ? { k: "warn", label: "No pipeline", tip: "Has prospects in Outreach but no attributed opportunities." } : { k: "", label: "Not attributed", tip: "In Outreach stats but no opportunity names it as last touch." }, _del: del });
-  }
-  return { list, teamWR, totC, totW };
+const isSdrSeq = (name, tags) => /\bsdrs?\b/i.test(String(name || "")) || String(tags || "").split(",").some(t => t.trim().toUpperCase() === "SDR");
+const seqRegion = (name) => ((String(name || "").match(/\b(AMS|AMR|EMEA|APJ)\b/i) || [""])[0].toUpperCase().replace("AMR", "AMS"));
+function seqMotion(name, tags) {
+  const s = String(name || "");
+  const pos = (re) => s.search(re);
+  const pick2 = (ib, ob) => ib >= 0 && (ob < 0 || ib <= ob) ? "Inbound" : ob >= 0 ? "Outbound" : null;
+  const strong = pick2(pos(/(?:^|[^A-Za-z])(?:IB|[Ii][Nn][Bb][Oo][Uu][Nn][Dd])(?=[^A-Za-z]|$)/), pos(/(?:^|[^A-Za-z])(?:OB|[Oo][Uu][Tt][Bb][Oo][Uu][Nn][Dd])(?=[^A-Za-z]|$)/));
+  if (strong) return strong;
+  const weak = pick2(pos(/(?:^|[^A-Za-z])(?:IN|In)(?=[^A-Za-z]|$)/), pos(/(?:^|[^A-Za-z])(?:OUT|Out)(?=[^A-Za-z]|$)/));
+  if (weak) return weak;
+  const t = String(tags || "").toLowerCase().split(",").map(x => x.trim());
+  if (t.includes("inbound")) return "Inbound";
+  if (t.includes("outbound")) return "Outbound";
+  return "Unclassified";
 }
-
-/* ============================== charts ============================== */
+function pctile(sorted, p) { if (!sorted.length) return 0; return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]; }
+function seqFilter() { return { sdr: true, active: false, region: "All", all: false, motion: "Outbound", ...(lsGet("seqFilter") || {}) }; }
+function seqAgg(opts) {
+  const f = opts || seqFilter();
+  const m = new Map();
+  for (const r of (S.sf.seqRep || [])) {
+    const k = slug(r.seq); const c = m.get(k) || { seq: r.seq, created: 0, won: 0, open: 0, pipe: 0, reps: new Set(), last: null, byRep: [], stat: null };
+    c.created += r.created; c.won += r.won; c.open += r.open; c.pipe += r.pipe; if (r.rep && r.rep !== "Unassigned") c.reps.add(r.rep);
+    if (r.last && (!c.last || r.last > c.last)) c.last = r.last; c.byRep.push(r); m.set(k, c);
+  }
+  let matched = 0;
+  for (const s of S.seqStats) {
+    const k = slug(s.name); if (!k) continue;
+    const c = m.get(k); if (c) { if (!c.stat) matched++; c.stat = s; c.seq = s.name; }
+    else m.set(k, { seq: s.name, created: 0, won: 0, open: 0, pipe: 0, reps: new Set(), last: null, byRep: [], stat: s });
+  }
+  let list = [...m.values()];
+  for (const x of list) {
+    const s = x.stat; x.nReps = x.reps.size; x.wr = x.created ? x.won / x.created : null;
+    x.sdr = isSdrSeq(x.seq, s?.tags); x.motion = seqMotion(x.seq, s?.tags); x.region = seqRegion(x.seq); x.owner = s?.owner || "";
+    x.active = s ? num(s.active) || 0 : null; x.delivered = s ? num(s.delivered) || 0 : null; x.total = s ? num(s.total) || 0 : null;
+    x.replyRate = s && x.delivered ? (num(s.replied) || 0) / x.delivered : null;
+    x.openRate = s && x.delivered ? (num(s.opened) || 0) / x.delivered : null;
+    x.bounceRate = s && x.total ? (num(s.bounced) || 0) / x.total : null;
+    x.optOutRate = s && x.total ? (num(s.optedOut) || 0) / x.total : null;
+    x.oppsPer1k = s && x.delivered >= 100 && x.created ? x.created / x.delivered * 1000 : null;
+  }
+  list = list.filter(x => (!f.motion || f.motion === "All" || x.motion === f.motion) && (!f.sdr || x.sdr) && (!f.active || (x.active || 0) > 0) && (f.region === "All" || x.region === f.region));
+  const totC = sum(list, x => x.created), totW = sum(list, x => x.won); const teamWR = totC ? totW / totC : 0;
+  const rr = list.filter(x => x.delivered >= 100 && x.replyRate != null).map(x => x.replyRate).sort((a, b) => a - b);
+  const p25 = pctile(rr, 0.25), p50 = pctile(rr, 0.5), p75 = pctile(rr, 0.75), p90 = pctile(rr, 0.9) || 0.01;
+  const oc = list.filter(x => x.created > 0).map(x => x.created).sort((a, b) => a - b); const o90 = pctile(oc, 0.9) || 1;
+  const wc = list.filter(x => x.won > 0).map(x => x.won).sort((a, b) => a - b); const w90 = pctile(wc, 0.9) || 1;
+  for (const x of list) {
+    const hasEng = x.delivered >= 50, hasOpp = x.created > 0;
+    if (!hasEng && !hasOpp) { x.score = null; }
+    else {
+      const oN = Math.min(1, x.created / o90), wN = Math.min(1, x.won / w90);
+      const eN = x.replyRate != null ? Math.min(1, x.replyRate / p90) * Math.min(1, (x.delivered || 0) / 200) : 0;
+      const h = x.bounceRate != null ? 1 - Math.min(1, x.bounceRate * 4 + (x.optOutRate || 0) * 15) : 0.5;
+      x.score = Math.round(100 * (0.35 * oN + 0.15 * wN + 0.35 * eN + 0.15 * h));
+    }
+    x.flags = [];
+    if ((x.total || 0) >= 100 && (x.bounceRate || 0) > 0.12) x.flags.push("Bounce " + fmtPct(x.bounceRate, 0));
+    if ((x.total || 0) >= 100 && (x.optOutRate || 0) > 0.03) x.flags.push("Opt-out " + fmtPct(x.optOutRate, 1));
+    const rq = x.replyRate, big = (x.delivered || 0) >= 200, stale = x.last && daysAgo(x.last) > 60;
+    const V = (k, label, tip) => ({ k, label, tip });
+    if (!hasEng && !hasOpp) x.cls = (x.active || 0) > 0 ? V("", "Too early", "Fewer than 50 prospects delivered and no opportunities yet.") : V("", "No data", "No deliveries and no attributed opportunities.");
+    else if ((x.total || 0) >= 100 && (x.bounceRate || 0) > 0.2 && x.created === 0) x.cls = V("crit", "Deliverability", `Bounce ${fmtPct(x.bounceRate, 1)} and no pipeline. Clean the list before sending more.`);
+    else if (x.created >= 5 && (rq == null || rq >= p50)) x.cls = V("good", "Proven", "Produces pipeline and gets replies at or above the median. Keep it always-on.");
+    else if (x.created >= 2 && rq != null && rq >= p75 && (x.active || 0) < 25) x.cls = V("info", "Underused", "Top-quartile replies and it creates opportunities, but few prospects are in it right now. Enroll more.");
+    else if (big && rq != null && rq >= p75 && x.created <= 1) x.cls = V("warn", "Replies, no pipeline", "Prospects reply but almost nothing becomes an opportunity. Check follow-up and qualification on replies.");
+    else if (x.created >= 3 && rq != null && rq < p25) x.cls = V("warn", "Converts, few replies", "Creates opportunities on volume despite low replies. Refresh the copy to get more from it.");
+    else if ((x.delivered || 0) >= 300 && rq != null && rq < p25 && x.created === 0) x.cls = (x.active || 0) > 0 ? V("warn", "Low response", "Bottom-quartile replies on 300+ delivered, no pipeline, and still running. Fix the copy or targeting now.") : V("crit", "Retire", "Bottom-quartile replies on 300+ delivered and no pipeline.");
+    else if (stale && !(x.active > 0)) x.cls = V("", "Gone quiet", "No new opportunities in 60+ days and nobody active in it.");
+    else x.cls = V("", "Steady", "Middle of the pack.");
+  }
+  return { list, teamWR, totC, totW, matched, p25, p50, p75, filter: f };
+}
 function sparkline(series, w = 104, h = 26) {
   const max = Math.max(1, ...series.map(s => s.v));
   const x = (i) => 2 + i * (w - 4) / Math.max(1, series.length - 1); const y = (v) => h - 3 - (v / max) * (h - 6);
@@ -850,13 +899,13 @@ function viewReps() {
       !hasMeetingData() ? el("span", { class: "small muted", text: "Needs meeting data. Import your qualified-meetings report on Data sources." }) :
         open.length ? table("repopen", [{ key: "date", label: "Met", cell: x => fmtDay(x.date) }, { key: "account", label: "Account", cell: x => two(x.account || "—", x.contact) }, { key: "ae", label: "AE" }, { key: "outcome", label: "Outcome", cell: x => el("span", { class: "small", text: x.outcome || "—" }) }], open, { sort: "date" }) : el("span", { class: "small muted", text: "Every qualified meeting this period has an opportunity." }))));
   const seqs = (S.sf.seqRep || []).filter(x => K(x.rep) === K(name)).sort((a, b) => b.created - a.created);
-  const team = seqAgg();
+  const team = seqAgg({ sdr: false, active: false, region: "All", motion: "All" });
   v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "This rep's sequences that produced pipeline (180 days)" }), freshness("seqRep")),
     S.sf.seqRep ? (seqs.length ? table("repseq", [
       { key: "seq", label: "Sequence", cell: x => el("span", { class: "wrap-text", style: "display:block", text: x.seq }) },
       { key: "created", label: "Opps", num: true }, { key: "won", label: "Won", num: true },
       { key: "wr", label: "Win rate", num: true, get: x => x.created ? x.won / x.created : null, cell: x => fmtPct(x.created ? x.won / x.created : null) },
-      { key: "team", label: "Team win rate", num: true, sortable: false, cell: x => { const t = team.list.find(y => y.seq === x.seq); return fmtPct(t?.wr); } },
+      { key: "team", label: "Team win rate", num: true, sortable: false, cell: x => { const t = team.list.find(y => slug(y.seq) === slug(x.seq)); return fmtPct(t?.wr); } },
       { key: "last", label: "Last opp", get: x => x.last, cell: x => fmtDay(x.last) }
     ], seqs, { sort: "created" }) : el("div", { class: "empty", text: "No opportunities name this rep with a last-touch sequence in the last 180 days." })) : sfBlock("seqRep", "sequence attribution")));
   const coachOut = el("div", { class: "msg bot", style: "max-width:none", hidden: true });
@@ -987,40 +1036,69 @@ function viewAtRisk() {
 
 function viewSequences() {
   const v = el("div", { class: "view" });
-  v.append(head("Sequence performance", "What's producing, what's underused", "Opportunities whose last Outreach touch was each sequence over the last 180 days. Outreach send, open and reply stats join in when imported."));
-  const blk = sfBlock("seqRep", "sequence attribution");
-  if (blk && !S.sf.seqRep && !S.seqStats.length) { v.append(blk); return v; }
-  const a = seqAgg();
+  const meta = S.seqMeta;
+  v.append(head("Sequence performance", "Which sequences work", "Outreach engagement (from the latest sequence stats export) joined to the opportunities Salesforce credits to each sequence as last touch in the last 180 days."));
+  if (!S.sf.seqRep && !S.seqStats.length) { v.append(sfBlock("seqRep", "sequence attribution")); return v; }
+  const f = seqFilter(); const a = seqAgg(f);
+  const setF = (patch) => { lsSet("seqFilter", { ...f, ...patch }); render(); };
+  const byMotion = {}; seqAgg({ ...f, motion: "All" }).list.forEach(x => { if (f.all || x.score != null) byMotion[x.motion] = (byMotion[x.motion] || 0) + 1; });
+  v.append(el("div", { class: "row", style: "justify-content:space-between" },
+    el("div", { class: "seg", role: "tablist", "aria-label": "Motion" }, ["Outbound", "Inbound", "Unclassified"].map(mo => el("button", { type: "button", role: "tab", "aria-selected": String(f.motion === mo), onclick: () => setF({ motion: mo }) }, mo, el("span", { class: "cnt", text: fmtN(byMotion[mo] || 0) })))),
+    el("span", { class: "small muted", text: f.motion === "Unclassified" ? "Names with none of IB / Inbound / In / OB / Outbound / Out, and no Inbound or Outbound tag. Rename them to place them." : "Scores and verdicts compare " + f.motion.toLowerCase() + " sequences only. Classified by name: " + (f.motion === "Inbound" ? "IB, Inbound or In" : "OB, Outbound or Out") + "; the Outreach tag decides when the name has neither." })));
+  const chip = (label, on, fn) => el("button", { type: "button", class: "chip-btn", "aria-pressed": String(!!on), onclick: fn }, label);
+  const shown = f.all ? a.list : a.list.filter(x => x.score != null);
   const cnt = (k) => a.list.filter(x => x.cls.label === k).length;
+  const ranked = a.list.filter(x => x.score != null);
   v.append(el("div", { class: "tiles" },
-    tile("Sequences with pipeline", fmtN(a.list.filter(x => x.created > 0).length), fmtN(a.totC) + " attributed opps"),
-    tile("Team win rate to date", fmtPct(a.teamWR, 1), "won ÷ created, includes still-open"),
-    tile("Staples", fmtN(cnt("Staple")), el("span", { class: "pill good", text: "keep always-on" })),
-    tile("Underused", fmtN(cnt("Underused")), el("span", { class: "pill info", text: "roll out wider" })),
-    tile("Low yield", fmtN(cnt("Low yield")), el("span", { class: "pill crit", text: "review targeting" })),
-    tile("Outreach stats", S.seqStats.length ? fmtN(S.seqStats.length) + " seqs" : "—", S.seqStats.length ? srcTag("import", "Imported") : [srcTag("missing", "No feed"), gapLink("Import")])
+    tile(f.motion + " sequences", fmtN(shown.length), fmtN(shown.filter(x => (x.active || 0) > 0).length) + " with active prospects" + (f.all ? "" : " · " + fmtN(a.list.length - shown.length) + " with no data hidden")),
+    tile("Median reply rate", S.seqStats.length ? fmtPct(a.p50, 1) : "—", S.seqStats.length ? "top quartile ≥ " + fmtPct(a.p75, 1) : [srcTag("missing", "No Outreach stats"), gapLink("Import")]),
+    tile("Attributed opportunities", fmtN(a.totC), fmtN(a.totW) + " won · " + fmtPct(a.teamWR, 1) + " win rate to date"),
+    tile("Proven", fmtN(cnt("Proven")), el("span", { class: "pill good", text: "keep always-on" })),
+    tile("Underused", fmtN(cnt("Underused")), el("span", { class: "pill info", text: "enroll more" })),
+    tile("Fix or retire", fmtN(cnt("Retire") + cnt("Low response") + cnt("Deliverability") + cnt("Replies, no pipeline")), el("span", { class: "pill warn", text: a.list.filter(x => x.flags.length && (x.active || 0) > 0).length + " active with list-health flags" }))
   ));
-  const hasStats = S.seqStats.length > 0;
-  const rate = (s, k) => { if (!s) return null; const d = num(s.delivered) || num(s.prospects); const x = num(s[k]); return d && x != null ? x / d : num(s[k + "_rate"]); };
-  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "All sequences" }), freshness("seqRep")),
-    a.list.length ? table("seq", [
-      { key: "seq", label: "Sequence", cell: x => el("span", { class: "wrap-text", style: "display:block;font-weight:600", text: x.seq }) },
-      { key: "cls", label: "Verdict", get: x => x.cls.label, cell: x => el("span", { class: "pill " + x.cls.k, title: x.cls.tip, text: x.cls.label }) },
-      { key: "created", label: "Opps", num: true }, { key: "won", label: "Won", num: true },
-      { key: "wr", label: "Win rate", num: true, cell: x => fmtPct(x.wr) },
-      { key: "nReps", label: "Reps using", num: true },
-      { key: "pipe", label: "Pipeline", num: true, cell: x => fmtUsd(x.pipe) },
+  v.append(el("div", { class: "section-head" },
+    el("div", { class: "chips", role: "group", "aria-label": "Filters" },
+      chip("SDR sequences", f.sdr, () => setF({ sdr: true })), chip("All sequences", !f.sdr, () => setF({ sdr: false })),
+      el("span", { class: "muted", text: "·" }),
+      chip("Active now", f.active, () => setF({ active: !f.active })),
+      el("span", { class: "muted", text: "·" }),
+      ...["All", "AMS", "EMEA", "APJ"].map(r => chip(r === "All" ? "All regions" : r, f.region === r, () => setF({ region: r }))),
+      el("span", { class: "muted", text: "·" }),
+      chip("Include no-data sequences", f.all, () => setF({ all: !f.all }))),
+    el("div", { class: "row" }, freshness("seqRep"), meta ? el("span", { class: "status-line" }, srcTag("import", "Outreach"), "export of " + fmtDay(meta.exportDate || parseDay(meta.importedAt)) + " · " + fmtN(meta.count) + " sequences") : null)));
+  const rate = (x, d = 1) => x == null ? "—" : fmtPct(x, d);
+  v.append(el("div", { class: "section" },
+    shown.length ? table("seq", [
+      { key: "seq", label: "Sequence", cell: x => el("div", { class: "wrap-text" }, el("div", { class: "cell-main", text: x.seq }), el("div", { class: "cell-sub", text: [x.owner, x.region, x.stat ? "" : "not in Outreach export"].filter(Boolean).join(" · ") })) },
+      { key: "score", label: "Score", num: true, cell: x => x.score == null ? "—" : el("div", { class: "score", style: "justify-content:flex-end" }, el("span", { class: "tnum", text: x.score }), el("span", { class: "score-bar" }, el("i", { style: "width:" + x.score + "%" }))) },
+      { key: "cls", label: "Verdict", get: x => x.cls.label, cell: x => el("div", { class: "chips" }, el("span", { class: "pill " + x.cls.k, title: x.cls.tip, text: x.cls.label }), x.flags.map(t => el("span", { class: "pill warn plain", title: "List health: clean the list or check targeting", text: t }))) },
+      { key: "active", label: "Active", num: true, cell: x => fmtN(x.active) },
+      { key: "delivered", label: "Delivered", num: true, cell: x => fmtN(x.delivered) },
+      { key: "replyRate", label: "Reply", num: true, cell: x => rate(x.replyRate) },
+      { key: "openRate", label: "Open", num: true, cell: x => rate(x.openRate, 0) },
+      { key: "bounceRate", label: "Bounce", num: true, cell: x => rate(x.bounceRate) },
+      { key: "created", label: "Opps 180d", num: true },
+      { key: "won", label: "Won", num: true },
+      { key: "wr", label: "Win rate", num: true, cell: x => rate(x.wr, 0) },
+      { key: "oppsPer1k", label: "Opps / 1k delivered", num: true, cell: x => x.oppsPer1k == null ? "—" : fmtN(x.oppsPer1k, 1) },
+      { key: "nReps", label: "SDRs credited", num: true },
       { key: "last", label: "Last opp", cell: x => fmtDay(x.last) },
-      hasStats ? { key: "reply", label: "Reply rate", num: true, get: x => rate(x.stat, "replied"), cell: x => fmtPct(rate(x.stat, "replied"), 1) } : null,
-      hasStats ? { key: "mtg", label: "Meeting rate", num: true, get: x => rate(x.stat, "meetings"), cell: x => fmtPct(rate(x.stat, "meetings"), 1) } : null,
       { key: "add", label: "", sortable: false, cell: x => el("button", { class: "btn sm", type: "button", onclick: () => addPlayFromSeq(x) }, "Add to strategy") }
-    ].filter(Boolean), a.list, { sort: "created" }) : el("div", { class: "empty", text: "No sequence data yet." })));
+    ], shown, { sort: "score" }) : el("div", { class: "empty", text: "No sequences match these filters." })));
+  v.append(el("div", { class: "panel" }, el("h2", { text: "How to read this" }),
+    el("ul", { class: "small", style: "margin:0;padding-left:18px;color:var(--ink-2);display:flex;flex-direction:column;gap:4px" },
+      el("li", { text: "Score (0–100) weights pipeline first: opportunities credited in the last 180 days (35) and wins (15), then reply rate (35, discounted below 200 delivered) and list health from bounces and opt-outs (15). Percentiles are against the sequences in view." }),
+      el("li", { text: "Outreach stats are lifetime totals for each sequence, while opportunities cover the last 180 days, so Opps / 1k delivered understates sequences that have run for years." }),
+      el("li", { text: "Reply counts every reply Outreach logs, including out-of-office and auto-replies, so compare reply rates between sequences rather than reading them as positive replies." }),
+      el("li", { text: "Opportunities come from the Salesforce field for the last Outreach sequence that touched the contact, which is filled on roughly 10% of opportunities. A sequence that set the meeting but wasn't the last touch gets no credit." }),
+      el("li", { text: a.matched + " of " + fmtN(S.seqStats.length) + " Outreach sequences matched a sequence name in Salesforce. Renamed sequences won't match." }))));
   return v;
 }
 function addPlayFromSeq(x) {
-  const motion = /inbound|\bib\b|contact us/i.test(x.seq) ? "Inbound" : /webinar|summit|event|day|exchange/i.test(x.seq) ? "Event" : /cross|upsell|ultradns/i.test(x.seq) ? "Cross-sell" : /closed lost|win.?back|lost/i.test(x.seq) ? "Win-back" : "Outbound";
+  const motion = (x.motion || seqMotion(x.seq)) === "Inbound" ? "Inbound" : /webinar|summit|event|day|exchange/i.test(x.seq) ? "Event" : /cross|upsell|ultradns/i.test(x.seq) ? "Cross-sell" : /closed lost|win.?back|lost/i.test(x.seq) ? "Win-back" : "Outbound";
   const months = 6; const perMonth = Math.round((x.created / months) * 10) / 10;
-  savePlay({ name: x.seq.replace(/^\[[^\]]+\]\s*-?\s*/, "").slice(0, 80) || x.seq, motion, sequences: x.seq, cadence: motion === "Event" ? "Event-driven" : "Always-on", status: x.cls.label === "Staple" ? "Staple" : x.cls.label === "Low yield" ? "Retire" : "Pilot", expected: perMonth, owner: "", region: (x.seq.match(/\b(AMS|EMEA|APJ)\b/) || [""])[0], notes: `${x.created} opps / ${x.won} won in 180 days across ${x.nReps} reps.` });
+  savePlay({ name: x.seq.replace(/^\[[^\]]+\]\s*-?\s*/, "").slice(0, 80) || x.seq, motion, sequences: x.seq, cadence: motion === "Event" ? "Event-driven" : "Always-on", status: x.cls.label === "Staple" ? "Staple" : x.cls.label === "Low yield" ? "Retire" : "Pilot", expected: perMonth, owner: "", region: (x.seq.match(/\b(AMS|EMEA|APJ)\b/) || [""])[0], notes: `${x.created} opps / ${x.won} won in 180 days across ${x.nReps} SDRs` + (x.replyRate != null ? ` · ${fmtPct(x.replyRate, 1)} reply on ${fmtN(x.delivered)} delivered` : "") + (x.score != null ? ` · score ${x.score}` : "") });
   toast("Added to the strategy sheet");
 }
 async function savePlay(p, id) {
@@ -1076,8 +1154,9 @@ function strategyMarkdown(target, covered) {
 }
 async function proposeStaples(btn) {
   btn.disabled = true; S.proposals = { busy: true, items: [] }; render();
-  const a = seqAgg();
-  const data = { monthlyQualifiedMeetingTarget: Math.round((S.settings.teamQuarterlyQualTarget || sum(teamReps(), n => repCfg(n).qualGoalQ)) / 3), currentPlays: S.strategy.map(p => ({ name: p.name, motion: p.motion, status: p.status, expected: p.expected })), teamWinRate: a.teamWR, sequences180d: a.list.slice().sort((x, y) => y.created - x.created).slice(0, 40).map(x => ({ sequence: x.seq, opps: x.created, won: x.won, reps: x.nReps, verdict: x.cls.label, lastOpp: x.last, outreach: x.stat ? { prospects: x.stat.prospects, delivered: x.stat.delivered, replied: x.stat.replied, meetings: x.stat.meetings } : null })) };
+  const aO = seqAgg({ sdr: true, active: false, region: "All", motion: "Outbound" }), aI = seqAgg({ sdr: true, active: false, region: "All", motion: "Inbound" });
+  const a = { list: [...aO.list, ...aI.list], teamWR: (aO.totW + aI.totW) / Math.max(1, aO.totC + aI.totC) };
+  const data = { monthlyQualifiedMeetingTarget: Math.round((S.settings.teamQuarterlyQualTarget || sum(teamReps(), n => repCfg(n).qualGoalQ)) / 3), currentPlays: S.strategy.map(p => ({ name: p.name, motion: p.motion, status: p.status, expected: p.expected })), teamWinRate: a.teamWR, sequences180d: a.list.filter(x => x.score != null).sort((x, y) => y.score - x.score).slice(0, 40).map(x => ({ sequence: x.seq, motion: x.motion, opps: x.created, won: x.won, reps: x.nReps, verdict: x.cls.label, lastOpp: x.last, score: x.score, active: x.active, delivered: x.delivered, replyRate: x.replyRate, bounceRate: x.bounceRate })) };
   try {
     const out = await S.sample.json(`You are the SDR performance manager at DigiCert (PKI, certificate lifecycle management, DNS, software/device/document trust, post-quantum readiness). Propose the 6–10 staple plays the SDR team should run every month to hit the qualified-meeting target (SDRs are measured on qualified meetings and opportunities). Base them on which sequences actually produce opportunities; include always-on inbound follow-up, outbound plays by motion, event follow-up, cross-sell and win-back where the data supports them. Don't duplicate current plays. For each give a conservative expected qualified meetings per month derived from the data (opps over 180 days ÷ 6 is a reasonable floor for proven sequences).\nReply with only a JSON array of objects: {"name": string, "motion": one of ${JSON.stringify(MOTIONS)}, "sequences": string, "region": string, "cadence": one of ${JSON.stringify(CADENCES)}, "status": "Staple" or "Pilot", "expected": number, "notes": string (why, citing the numbers)}.\n\nDATA:\n${JSON.stringify(data)}`);
     S.proposals = { busy: false, items: Array.isArray(out) ? out.filter(x => x && x.name) : [] };
@@ -1117,7 +1196,7 @@ function viewAsk() {
   return v;
 }
 function dashContext() {
-  const pr = filterRep(paceRows(S.period)); const a = seqAgg(); const sig = signalIndex(); const clk = periodClock(S.period);
+  const pr = filterRep(paceRows(S.period)); const a = { list: ["Outbound", "Inbound"].flatMap(mo => seqAgg({ sdr: true, active: false, region: "All", motion: mo }).list) }; const sig = signalIndex(); const clk = periodClock(S.period);
   const hit = filterRep(S.sf.hitList || []).map(o => ({ ...o, ...scoreOpp(o, sig.get(normCo(o.account))) })).sort((x, y) => y.score - x.score).slice(0, 25);
   const mt = S.meetings.filter(m => inScope(m.sdr) && inRange(m.date, clk));
   return {
@@ -1128,7 +1207,7 @@ function dashContext() {
     meetingsThisPeriod: hasMeetingData() ? meetingAgg(mt) : "no meeting data imported",
     qualifiedNotConverted: mt.filter(m => isQualified(m) && !isConverted(m)).slice(0, 40).map(m => ({ date: m.date, sdr: m.sdr, account: m.account, ae: m.ae, outcome: m.outcome })),
     topHitList: hit.map(o => ({ account: o.account, opp: o.opp, rep: o.rep, score: o.score, buckets: o.cats, signals: o.why, nextAction: o.nba.a, stage: o.stage, idleDays: o.idle })),
-    sequences: a.list.slice(0, 25).map(x => ({ seq: x.seq, opps: x.created, won: x.won, reps: x.nReps, verdict: x.cls.label })),
+    sequences: a.list.filter(x => x.score != null).sort((p, q) => q.score - p.score).slice(0, 30).map(x => ({ seq: x.seq, motion: x.motion, score: x.score, verdict: x.cls.label, opps180d: x.created, won: x.won, active: x.active, delivered: x.delivered, replyRate: x.replyRate && +x.replyRate.toFixed(3), bounceRate: x.bounceRate && +x.bounceRate.toFixed(3) })),
     strategyPlays: S.strategy.map(p => ({ name: p.name, motion: p.motion, status: p.status, expectedQualifiedPerMonth: p.expected })),
     dataGaps: ["Qualified meetings come only from imported Salesforce meeting reports until BI exposes Event records: " + (S.meetings.length ? S.meetings.length + " meetings imported" : "none imported"), "No email open/click or intent data unless imported: " + (S.signals.length ? S.signals.length + " signals imported" : "none"), "The Salesforce connector has no Task, Event or Lead tables, so call notes and email bodies are not available", "Gong call summaries are not connected to this page"]
   };
@@ -1234,7 +1313,7 @@ function viewGoals() {
   const save = () => saveLater("settings", () => dbSet("config/settings", { ...S.settings }));
   const numField = (id, label, get, set, step = 1, pct) => el("div", { class: "field" }, el("label", { for: id, text: label }), el("input", { class: "inp", id, type: "number", step, value: pct ? +(get() * 100).toFixed(2) : get(), onchange: (e) => { const n = num(e.target.value); if (n == null) return; set(pct ? n / 100 : n); save(); render(); } }));
   // quota sheet paste
-  const ta = el("textarea", { class: "inp", id: "quotaPaste", placeholder: "Q4 goals\tOpportunities\tMeetings Qualified\tMeetings Set\nAlex Whitney - Manager\t0\t0\t0\nBrandis Smith - Ent\t25\t31\t-\n…", "aria-label": "Paste quota sheet" });
+  const ta = el("textarea", { class: "inp", id: "quotaPaste", placeholder: "Q4 goals\tOpportunities\tMeetings Qualified\tMeetings Set\nJordan Lee - Manager\t0\t0\t0\nSam Rivera - Ent\t20\t24\t-\n…", "aria-label": "Paste quota sheet" });
   const regionIn = el("input", { class: "inp", id: "quotaRegion", value: st.defaultRegion || "", style: "width:120px", "aria-label": "Region for these reps" });
   const prev = el("div", { class: "small muted" });
   const parsed = () => parseQuotaSheet(ta.value);
@@ -1321,8 +1400,8 @@ const STATUS_META = { live: ["live", "Live"], missing: ["missing", "Needs Ops/BI
 const IMPORTS = {
   meetings: { title: "Meetings (Salesforce qualified-meetings report)", coll: "meetings", header: "sdr,meeting_date,meeting_stage,qualified_outcome,qualified,account,contact,opportunity,ae", help: "One row per meeting. Export your qualified meetings & disposition report from Salesforce as CSV (Assigned, Start Date, Meeting Stage, Qualified Meeting Outcome, Qualified Meeting count, Account, Name, Opportunity, AM). Re-importing updates matching rows.",
     map: (r) => { const sdr = pick(r, "sdr", "assigned", "assigned_to", "sdr_name", "event_owner", "owner", "created_by"); const d = parseDay(pick(r, "meeting_date", "start_date", "start", "start_date_time", "date", "activity_date")); if (!sdr || !d) return null; const acct = pick(r, "account", "account_name", "company", "related_to") || ""; const contact = pick(r, "contact", "name", "contact_name", "attendee") || ""; const q = pick(r, "qualified", "qualified_meeting_count", "qualified_meetin_count", "qualified_count", "qualified_meeting"); return { id: slug(sdr + "-" + d + "-" + acct + "-" + contact).slice(0, 140), doc: { sdr: String(sdr).trim(), date: d, stage: String(pick(r, "meeting_stage", "stage", "status") || ""), outcome: String(pick(r, "qualified_outcome", "qualified_meeting_outcome", "disposition", "outcome") || ""), qualified: q == null || q === "" ? null : String(q), account: String(acct), contact: String(contact), opportunity: String(pick(r, "opportunity", "opportunity_name", "related_opportunity", "opp") || ""), ae: String(pick(r, "ae", "am", "account_manager", "assigned_am", "account_owner") || "") } }; } },
-  seqstats: { title: "Outreach sequence stats", coll: "seqstats", header: "sequence,owner,enabled,prospects,delivered,opened,clicked,replied,meetings", help: "One row per sequence. Export from Outreach Sequences → table view.",
-    map: (r) => { const name = pick(r, "sequence", "sequence_name", "name"); if (!name) return null; const n = (...k) => num(pick(r, ...k)); return { id: slug(name), doc: { name: String(name).trim(), owner: pick(r, "owner") || "", enabled: truthy(pick(r, "enabled", "active")), prospects: n("prospects", "active_prospects", "total_prospects"), delivered: n("delivered", "emails_delivered"), opened: n("opened", "opens"), clicked: n("clicked", "clicks"), replied: n("replied", "replies"), meetings: n("meetings", "meetings_booked") } }; } },
+  seqstats: { title: "Outreach sequence stats", coll: "seqsnap", snapshot: true, header: "Sequence ID,Sequence Name,Owner,Prospects - Total,Prospects - Active,Prospects - Bounced,Prospects - Opted Out,Prospects - Delivered,Prospects - Opened,Prospects - Clicked,Prospects - Replied,Tags", help: "Upload the full Sequence Stats export from Outreach as-is. Each import replaces the previous snapshot, so sequences removed in Outreach drop off too.",
+    map: (r) => { const name = pick(r, "sequence_name", "sequence", "name"); if (!name) return null; const n = (...k) => num(pick(r, ...k)) || 0; return { id: String(pick(r, "sequence_id", "id") || slug(name)), name: String(name).trim(), owner: String(pick(r, "owner") || ""), tags: String(pick(r, "tags") || ""), total: n("prospects_total", "prospects", "total_prospects"), active: n("prospects_active", "active_prospects", "active"), paused: n("prospects_paused"), failed: n("prospects_failed"), bounced: n("prospects_bounced", "bounced"), optedOut: n("prospects_opted_out", "opted_out"), finished: n("prospects_finished", "finished"), delivered: n("prospects_delivered", "delivered"), opened: n("prospects_opened", "opened"), clicked: n("prospects_clicked", "clicked"), replied: n("prospects_replied", "replied"), emailsDelivered: n("emails_deliveries", "emails_delivered"), emailOpens: n("emails_opens"), emailReplies: n("emails_replies") }; } },
   signals: { title: "Account signals (intent, web visits, opens, clicks)", coll: "signals", header: "account,type,topic,score,date", help: "One row per account signal. Type is intent, web_visit, email_open, email_click or similar. Score 0–100.",
     map: (r) => { const acct = pick(r, "account", "company", "account_name", "company_name"); if (!acct) return null; const d = parseDay(pick(r, "date", "last_seen", "signal_date")) || iso(today0()); const type = pick(r, "type", "signal", "signal_type") || "intent"; const topic = pick(r, "topic", "keyword") || ""; return { id: slug(acct + "-" + type + "-" + topic).slice(0, 70) + "_" + d, doc: { account: String(acct).trim(), type: String(type), topic: String(topic), score: num(pick(r, "score", "intent_score")) ?? 50, date: d } }; } }
 };
@@ -1390,14 +1469,25 @@ function auditPanel() {
 }
 function importCard(key, m) {
   const n = { meetings: S.meetings.length, seqstats: S.seqStats.length, signals: S.signals.length }[key];
+  const label = key === "seqstats" && S.seqMeta ? "export of " + fmtDay(S.seqMeta.exportDate || parseDay(S.seqMeta.importedAt)) : null;
   const ta = el("textarea", { class: "inp", id: "imp-" + key, placeholder: m.header + "\n…", "aria-label": m.title + " CSV" });
   const status = el("div", { class: "small muted" });
   const file = el("input", { type: "file", accept: ".csv,text/csv,.tsv,text/plain", id: "file-" + key, "aria-label": "Choose CSV for " + m.title, onchange: async (e) => { const f = e.target.files?.[0]; if (f) { ta.value = await f.text(); preview(); } } });
-  function preview() { const rows = parseCSV(ta.value).map(m.map).filter(Boolean); status.textContent = rows.length ? rows.length + " rows ready to import." : "No rows recognized. Check the header row."; return rows; }
+  function preview() { const rows = parseCSV(ta.value).map(r => m.map(r)).filter(Boolean); status.textContent = rows.length ? rows.length + " rows ready to import." : "No rows recognized. Check the header row."; return rows; }
   ta.addEventListener("input", () => saveLater("prev-" + key, preview, 300));
   const go = el("button", { class: "btn primary sm", type: "button", onclick: async () => {
     const rows = preview(); if (!rows.length) return; if (!S.db) { toast("Importing needs this page open in claude.ai."); return; }
     go.disabled = true; let ok = 0;
+    if (m.snapshot) {
+      try {
+        const CH = 150; const chunks = []; for (let i = 0; i < rows.length; i += CH) chunks.push(rows.slice(i, i + CH));
+        for (let i = 0; i < chunks.length; i++) { await S.db.collection(m.coll).doc("c" + i).set({ rows: chunks[i] }); status.textContent = "Saving part " + (i + 1) + " of " + chunks.length + "…"; }
+        await S.db.collection(m.coll).doc("meta").set({ chunks: chunks.length, count: rows.length, importedAt: new Date().toISOString(), exportDate: iso(today0()), source: "Outreach Sequence Stats export" });
+        for (const d of (await S.db.collection(m.coll).get()).docs) if (/^c\d+$/.test(d.id) && +d.id.slice(1) >= chunks.length) await S.db.collection(m.coll).doc(d.id).delete();
+        status.textContent = "Imported " + rows.length + " sequences."; ta.value = "";
+      } catch (e) { status.textContent = "Import stopped: " + (e?.code === "not_granted" ? "you have view-only access." : e?.message || e?.code); }
+      go.disabled = false; return;
+    }
     for (const r of rows) { try { await S.db.collection(m.coll).doc(r.id).set({ ...r.doc, importedAt: new Date().toISOString() }); ok++; status.textContent = "Imported " + ok + " of " + rows.length + "…"; } catch (e) { status.textContent = "Stopped after " + ok + ": " + (e?.code === "not_granted" ? "you have view-only access." : e?.message || e?.code); break; } }
     if (ok === rows.length) { status.textContent = "Imported " + ok + " rows."; ta.value = ""; }
     go.disabled = false;
@@ -1407,7 +1497,7 @@ function importCard(key, m) {
     clear.disabled = true; const docs = (await S.db.collection(m.coll).get()).docs; for (const d of docs) { try { await S.db.collection(m.coll).doc(d.id).delete(); } catch { break; } } toast("Cleared");
   } }, "Clear imported");
   const dl = el("button", { class: "btn sm", type: "button", onclick: async () => { if (S.downloads) { try { await S.downloads.save({ filename: key + "-template.csv", data: m.header + "\n" }); } catch (e) { if (e?.code !== "cancelled") copyText(m.header); } } else copyText(m.header); } }, S.downloads ? "Download template" : "Copy header");
-  return el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: m.title }), el("span", { class: "src " + (n ? "import" : "") }, n ? n + " rows" : "empty")),
+  return el("div", { class: "panel" }, el("div", { class: "section-head" }, el("h2", { text: m.title }), el("span", { class: "src " + (n ? "import" : "") }, n ? n + " rows" + (label ? " · " + label : "") : "empty")),
     el("p", { class: "small", style: "margin:0;color:var(--ink-2)", text: m.help }), el("code", { text: m.header }), file, ta, status, el("div", { class: "row" }, go, dl, clear));
 }
 
