@@ -262,7 +262,7 @@ const PRODUCTS = ["Trust Lifecycle Manager", "CertCentral / TLS", "Software Trus
 const S = {
   mcp: null, db: null, sample: null, user: null, downloads: null, perms: null,
   settings: structuredClone(DEFAULT_SETTINGS),
-  repDocs: {}, meetings: [], territory: {}, terrSugg: {}, viewer: null, seqStats: [], signals: [], strategy: [], sources: {},
+  repDocs: {}, meetings: [], leads: [], leadLive: {}, territory: {}, terrSugg: {}, viewer: null, seqStats: [], signals: [], strategy: [], sources: {},
   sf: {}, sfStatus: {}, dbReady: false,
   period: "quarter", rep: "", scope: "all", view: "pace",
   chat: [], chatBusy: false, fu: { out: null, busy: false }, proposals: null
@@ -485,6 +485,7 @@ function subscribe() {
   const coll = (name, fn) => db.collection(name).onSnapshot(s => { fn(s.docs.map(d => ({ _id: d.id, ...d.data() }))); S.dbReady = true; bgRender(); }, err(name));
   coll("reps", (a) => { S.repDocs = Object.fromEntries(a.map(r => [r._id, r])); });
   coll("meetings", (a) => { S.meetings = a; });
+  coll("leads", (a) => { S.leads = a; });
   coll("territory", (a) => { S.territory = Object.fromEntries(a.map(t => [t._id, t])); });
   coll("seqsnap", (a) => { const meta = a.find(d => d._id === "meta") || null; const chunks = a.filter(d => /^c\d+$/.test(d._id)).sort((x, y) => +x._id.slice(1) - +y._id.slice(1)); S.seqMeta = meta; S.seqStats = meta ? chunks.slice(0, meta.chunks).flatMap(d => Array.isArray(d.rows) ? d.rows : []) : []; });
   coll("signals", (a) => { S.signals = a; });
@@ -895,11 +896,11 @@ function viewReps() {
   const sub = lsGet("repSub") || "territory";
   const v = el("div", { class: "view" });
   const sel = el("select", { class: "inp", id: "repPick", style: "width:auto", onchange: (e) => { lsSet("repView", e.target.value); render(); } }, names.map(n => el("option", { value: n, selected: n === name ? true : null }, n + (n === me ? " (you)" : ""))));
-  v.append(head("Rep view", name || "Pick a rep", sub === "territory" ? "AMs, their top accounts, the initiatives on each, and the sequences that carry each initiative." : "Quota pace, qualified meetings and the sequences producing for this rep.",
+  v.append(head("Rep view", name || "Pick a rep", sub === "territory" ? "AMs, their top accounts, the initiatives on each, and the sequences that carry each initiative." : sub === "leads" ? "Leads in this SDR's name, newest and most at-risk first, with the next step for each." : "Quota pace, qualified meetings and the sequences producing for this rep.",
     el("div", { class: "row" }, me && K(me) === K(name || "") ? el("span", { class: "pill info", text: "Signed in as you" }) : null, names.length && !S.rep ? el("div", { class: "field" }, el("label", { for: "repPick", text: "SDR" }), sel) : null)));
   if (!name) { v.append(sfBlock("repDaily", "your SDR roster") || el("div", { class: "empty", text: "No reps yet. Load quotas on the Goals tab." })); return v; }
-  v.append(el("div", { class: "seg", role: "tablist", "aria-label": "Rep view section" }, [["territory", "Territory & strategy"], ["scorecard", "Scorecard"]].map(([k, l]) => el("button", { type: "button", role: "tab", "aria-selected": String(sub === k), onclick: () => { lsSet("repSub", k); render(); } }, l))));
-  return sub === "scorecard" ? repScorecard(name, v) : territoryView(name, v);
+  v.append(el("div", { class: "seg", role: "tablist", "aria-label": "Rep view section" }, [["territory", "Territory & strategy"], ["scorecard", "Scorecard"], ["leads", "Leads"]].map(([k, l]) => el("button", { type: "button", role: "tab", "aria-selected": String(sub === k), onclick: () => { lsSet("repSub", k); render(); } }, l))));
+  return sub === "scorecard" ? repScorecard(name, v) : sub === "leads" ? repLeads(name, v) : territoryView(name, v);
 }
 
 function territoryView(name, v) {
@@ -1006,6 +1007,94 @@ async function draftPlan(rep, btn) {
   try { await S.sample(`You are an SDR manager at DigiCert. Using only the data below, write this SDR's account plan for the quarter: for each initiative, which accounts to work first and why (one line each), which attached sequence to lead with and which to follow with, one AM coordination step per AM, and any initiative with accounts but no sequence (or sequences but no accounts) to fix. Keep it to short lines, no tables. The SDR is measured on qualified meetings and opportunities.\n\nDATA:\n${JSON.stringify(data)}`, { onText: ({ text }) => out.textContent = text }); }
   catch (e) { out.textContent = e.text || sampleErr(e); }
   btn.disabled = false;
+}
+
+/* ---------- Leads (Salesforce Lead object when the connector has it; contacts with lead status; imported report) ---------- */
+const CLOSED_LEAD = /convert|disqual|unqual|nurture|recycl|reject|dead|junk|duplicate/i;
+async function loadLeads(name) {
+  const k = K(name); const st = S.leadLive[k] = { busy: true, stage: "Checking Salesforce…" }; bgRender();
+  const safe = name.replace(/'/g, "");
+  try {
+    const known = lsGet("leadTable");
+    let leads = null;
+    if (!(known && known.exists === false && Date.now() - known.at < 864e5)) {
+      st.stage = "Looking for Lead records…"; bgRender();
+      const r = await sfAsk(`If this space has a Salesforce Lead table (sf_lead), list leads (not deleted, not converted) owned by the user whose sf_user NAMEX is '${safe}', with columns named exactly: lead_id, name, company, title, status, lead_source, created_day (YYYY-MM-DD), last_activity_date (YYYY-MM-DD), mql_date (YYYY-MM-DD), score. Order by created_day desc, limit 300. If there is no Lead table in this space, do not write a query; reply only with the words NO_LEAD_TABLE.`, { onStage: (x) => { st.stage = x; bgRender(); } });
+      const missing = !r.columns.length || /NO_LEAD_TABLE|no\s+(salesforce\s+)?lead\s+table|no\s+`?sf_lead/i.test(r.text);
+      lsSet("leadTable", { exists: !missing, at: Date.now() });
+      if (!missing) leads = r.rows.map(x => leadRow(x, "Salesforce lead", name));
+    }
+    st.stage = "Loading contacts in lead status…"; bgRender();
+    const c = await sfAsk(`List contacts in sf_contact (not deleted) whose OWNERID is the user whose sf_user NAMEX is '${safe}' and whose LEAD_STATUS is not null, with columns named exactly: lead_id (contact ID), name (contact full name), company (account name), title, status (LEAD_STATUS), sub_status (LEAD_SUB_STATUS), lead_source (LEADSOURCE), mql_source (mql_source_description_c), score (mkto_si_mkto_lead_score_c), created_day (YYYY-MM-DD), last_activity_date (YYYY-MM-DD). Order by created_day desc, limit 300.`, { onStage: (x) => { st.stage = x; bgRender(); } });
+    S.leadLive[k] = { at: Date.now(), leads, leadTable: leads != null, contacts: c.rows.map(x => leadRow(x, "Salesforce contact", name)) };
+  } catch (e) { S.leadLive[k] = { err: sfErrorCopy(e) }; }
+  render();
+}
+function leadRow(x, src, owner) {
+  return { src, owner, id: pick(x, "lead_id", "id"), name: pick(x, "name") || "—", company: pick(x, "company", "account") || "", title: pick(x, "title") || "", status: pick(x, "status", "lead_status") || "", sub: pick(x, "sub_status") || "", source: pick(x, "lead_source") || pick(x, "mql_source") || "", created: parseDay(pick(x, "created_day", "created_date")), lastAct: parseDay(pick(x, "last_activity_date", "last_activity")), mql: parseDay(pick(x, "mql_date")), score: num(pick(x, "score")) };
+}
+function leadNext(l) {
+  const age = daysAgo(l.created), idle = l.lastAct ? daysAgo(l.lastAct) : null;
+  if (CLOSED_LEAD.test(l.status)) return { k: "wait", a: "Closed", r: "Converted, nurture or disqualified." };
+  if (!l.lastAct && age != null && age <= 2) return { k: "call", a: "Call now", r: "New and untouched. Speed to lead wins." };
+  if (!l.lastAct) return { k: "reengage", a: "Untouched: call + email today", r: (age != null ? age + " days" : "Days") + " old with no logged activity." };
+  if (idle >= 7) return { k: "fix", a: "Follow up", r: "No activity in " + idle + " days." };
+  return { k: "wait", a: "In cadence", r: "Touched " + (idle === 0 ? "today" : idle + "d ago") + "." };
+}
+function demoLeads(owner) {
+  const d = (n) => iso(addDays(today0(), -n));
+  return [
+    ["Jordan Ellis", "Director of IT Security", "Harborview Medical Group", "Open", "Contact Us", 0, null, 82],
+    ["Priya Nair", "PKI Engineer", "Pinecrest Logistics", "Open", "Webinar · PQC readiness", 1, null, 74],
+    ["Marcus Hale", "VP Infrastructure", "Ardent Financial", "Open", "Content syndication", 4, null, 61],
+    ["Elena Ruiz", "Security Architect", "Lumen Ridge Energy", "Working", "Trust Summit", 12, 9, 68],
+    ["Sam Okafor", "IT Manager", "Copperline Manufacturing", "Working", "Chat", 6, 2, 55],
+    ["Dana Whitfield", "CISO", "Bluefield University", "Contact Attempted", "Contact Us", 5, 3, 77],
+    ["Chris Lindqvist", "DevOps Lead", "Sable Systems", "Open", "Free trial", 6, null, 49],
+    ["Ava Moreno", "Head of Compliance", "Meridian Insurance", "Working", "Webinar · AI Trust", 21, 15, 58],
+    ["Ben Carter", "Network Engineer", "Northgate Retail", "Converted", "Contact Us", 30, 4, 63],
+    ["Nina Patel", "Product Security Manager", "Trellis Biotech", "Sales Nurture", "Content syndication", 40, 20, 35]
+  ].map(([nm, title, company, status, source, age, idle, score], i) => ({ src: "Demo", owner, id: "demo" + i, name: nm, title, company, status, sub: "", source, created: d(age), lastAct: idle == null ? null : d(idle), mql: null, score }));
+}
+function repLeads(name, v) {
+  const k = K(name); const live = S.leadLive[k];
+  const imported = S.leads.filter(l => K(l.owner) === k).map(l => ({ ...l, src: "Imported report" }));
+  const real = [...(live?.leads || []), ...(live?.contacts || []), ...imported];
+  const demo = !real.length && !live?.busy;
+  const rows = demo ? demoLeads(name) : real;
+  if (demo) v.append(el("div", { class: "banner" }, el("strong", { text: "Demo view." }), el("span", { text: "These are made-up example leads to show how the tab works, not Salesforce data. Real leads replace them once " + name + "'s leads report is imported or Salesforce Leads are connected." }), el("a", { href: "#sources", class: "btn sm" }, "Import leads report")));
+  const seen = new Set(); const uniq = rows.filter(l => { const key = l.id ? "i" + l.id : normCo(l.name) + "|" + normCo(l.company); if (seen.has(key)) return false; seen.add(key); return true; }).map(l => ({ ...l, nba: leadNext(l), age: daysAgo(l.created), idle: l.lastAct ? daysAgo(l.lastAct) : null }));
+  const showClosed = !!lsGet("leadsClosed");
+  const open = uniq.filter(l => l.nba.a !== "Closed");
+  const shown = showClosed ? uniq : open;
+  v.append(el("div", { class: "tiles" },
+    tile("Open leads", fmtN(open.length), uniq.length - open.length ? fmtN(uniq.length - open.length) + " closed or nurture" : ""),
+    tile("New, last 7 days", fmtN(open.filter(l => l.age != null && l.age <= 7).length), fmtN(open.filter(l => l.nba.k === "call").length) + " to call now"),
+    tile("Untouched", fmtN(open.filter(l => !l.lastAct).length), el("span", { class: "pill " + (open.some(l => l.nba.k === "reengage") ? "crit" : "good"), text: open.filter(l => l.nba.k === "reengage").length + " past 48 hours" })),
+    tile("Idle 7+ days", fmtN(open.filter(l => l.nba.k === "fix").length), "follow up"),
+    tile("Sources", demo ? [srcTag("manual", "Demo data")] : [live?.leadTable ? srcTag("live", "SF leads") : live ? srcTag("missing", "No SF Lead table") : null, live?.contacts ? srcTag("live", "SF contacts") : null, imported.length ? srcTag("import", imported.length + " imported") : null], live?.at ? "checked " + ago(live.at) : demo ? "not real records" : "")
+  ));
+  const status = live?.busy ? el("span", { class: "status-line" }, el("i", { class: "dot busy" }), live.stage || "Loading…") : live?.err ? el("span", { class: "small", text: live.err }) : null;
+  if (live && !live.busy && !live.err && !live.leadTable && !demo) v.append(el("div", { class: "banner warn" }, el("span", { text: "The Salesforce data this page reads has no Lead table, so leads owned by " + name + " can't load live yet. Contacts in " + name + "'s name with a lead status are shown live. For the full list, export " + name + "'s leads report from Salesforce and import it, until BI adds Leads or the Salesforce (beta) connector is connected." }), el("a", { href: "#sources", class: "btn sm" }, "Import leads report")));
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Leads in " + name + "'s name" }), el("div", { class: "row" }, status,
+    el("button", { type: "button", class: "chip-btn", "aria-pressed": String(showClosed), onclick: () => { lsSet("leadsClosed", !showClosed); render(); } }, "Show closed"),
+    S.mcp ? el("button", { class: "btn sm", type: "button", disabled: live?.busy ? true : null, onclick: () => { lsSet("leadTable", null); loadLeads(name); } }, live ? "Refresh from Salesforce" : "Check Salesforce") : null,
+    shown.length && !demo ? el("button", { class: "btn sm", type: "button", onclick: (e) => copyText(leadsMarkdown(name, shown), e.currentTarget) }, "Copy list") : null)),
+    shown.length ? table("leads", [
+      { key: "name", label: "Lead", cell: l => two(l.name, [l.title, l.company].filter(Boolean).join(" · ")) },
+      { key: "status", label: "Status", cell: l => two(l.status || "—", l.sub) },
+      { key: "source", label: "Source", cell: l => el("span", { class: "small", text: l.source || "—" }) },
+      { key: "age", label: "Age", num: true, cell: l => l.age == null ? "—" : l.age + "d" },
+      { key: "idle", label: "Last touch", num: true, get: l => l.idle ?? 9999, cell: l => l.lastAct ? (l.idle === 0 ? "Today" : l.idle + "d ago") : el("span", { class: "pill crit plain", text: "Never" }) },
+      { key: "score", label: "Score", num: true, cell: l => l.score == null ? "—" : fmtN(l.score) },
+      { key: "nba", label: "Next step", get: l => ({ call: 0, reengage: 1, fix: 2, wait: 3 })[l.nba.k], cell: l => el("div", null, nbaPill(l.nba), el("div", { class: "cell-sub", text: l.nba.r })) },
+      { key: "src", label: "From", cell: l => el("span", { class: "src " + (l.src === "Demo" ? "manual" : l.src === "Imported report" ? "import" : "live") }, l.src.replace("Salesforce ", "SF ")) },
+      { key: "act", label: "", sortable: false, cell: l => el("button", { class: "btn sm", type: "button", onclick: () => { S.fu.prefill = { account: l.company, contact: [l.name, l.title].filter(Boolean).join(", "), lastType: l.lastAct ? "No response to sequence" : "Inbound form fill", notes: ["Lead status: " + (l.status || "—"), l.source && "Source: " + l.source, l.age != null && "Created " + l.age + " days ago", l.lastAct ? "Last touch " + l.idle + " days ago" : "No activity logged"].filter(Boolean).join("\n") }; location.hash = "follow-ups"; } }, "Draft follow-up") }
+    ], shown, { sort: "nba", dir: 1 }) : el("div", { class: "empty" }, el("strong", { text: live?.busy ? "Loading leads…" : "No leads to show." }), live?.busy ? "Salesforce queries take 15–60 seconds." : "Import " + name + "'s Salesforce leads report on the Data sources tab, or refresh once Leads are connected.")));
+  return v;
+}
+function leadsMarkdown(name, rows) {
+  return [`*${name} · open leads (${rows.length})*`, ...rows.map(l => `• ${l.name}${l.company ? " · " + l.company : ""} · ${l.status || "—"} · ${l.lastAct ? "last touch " + l.idle + "d ago" : "never touched"} → ${l.nba.a}`)].join("\n");
 }
 
 function repScorecard(name, v) {
@@ -1517,7 +1606,7 @@ const SOURCES = [
   { key: "sfdc-opps", name: "Salesforce opportunities (SDR-sourced, attribution, activity dates)", status: "live", unlocks: "The opportunity quota, pipeline, sequence attribution, hit list, at-risk", ask: "Live through the Salesforce MCP connector, a Databricks Genie space over lake_prod.salesforce. Fields used: BDR_REP_LOOKUP, CREATEDDATE, ISWON, AMOUNT_USD/ACV, LEADSOURCE, LEAD_SOURCE_TYPE, LASTACTIVITYDATE, DAYS_SINCE_LAST_ACTIVITY, HASOPENACTIVITY, HASOVERDUETASK, outreach_last_touch_sequence_c, outreach_last_touch_contact_c, mkto_si_last_sales_engagement_c, mkto_si_sales_last_replied_c.", owner: "—" },
   { key: "meetings", name: "Qualified meetings (Salesforce Event records)", status: "missing", interim: "meetings", unlocks: "The qualified-meeting quota live for every viewer: meetings set and attended, Qualified Meeting Outcome, qualified-to-opportunity conversion, the weekly not-converted report", ask: "Add the Event data behind the Qualified Mtg Databricks dashboard (Meeting Stage, Qualified Meeting Outcome, Qualified Meeting count, right person, current solution, use case, business pain, WhoId, WhatId/Opportunity, Assigned SDR, AM) to the Salesforce Genie space, or publish a Genie space over that dashboard's datasets and add it as a claude.ai connector. Opportunity MEETING_DATE / MEETING_HELD_DATE are almost never filled, so they can't stand in.", owner: "BI (Hemant Singh, Qualified Mtg dashboard)" },
   { key: "quota", name: "SDR quota plan of record", status: "manual", unlocks: "Pace against quota", ask: "Loaded on the Goals tab from the quarterly quota sheet (qualified meetings and opportunities per SDR). If quotas also live in Anaplan or a Databricks table, exposing that table makes them automatic.", owner: "SDR leadership; Sales Ops for Anaplan" },
-  { key: "sfdc-leads", name: "Salesforce Leads and Campaign Members", status: "missing", unlocks: "New inbound leads in the Power Hour before they convert; lead routing per rep; campaign-response-to-meeting conversion", ask: "Add sf_lead (Status, LeadSource, CreatedDate, OwnerId, ConvertedDate, ConvertedOpportunityId, MQL date, routing fields) and sf_campaignmember (CampaignId, Status, FirstRespondedDate) to the space.", owner: "BI + Marketing Ops" },
+  { key: "sfdc-leads", name: "Salesforce Leads and Campaign Members", status: "missing", interim: "leads", unlocks: "Each SDR's Leads tab live from Salesforce; new inbound leads in the Power Hour before they convert; lead routing per rep; campaign-response-to-meeting conversion", ask: "Add sf_lead (Status, LeadSource, CreatedDate, OwnerId, ConvertedDate, ConvertedOpportunityId, MQL date, routing fields) and sf_campaignmember (CampaignId, Status, FirstRespondedDate) to the space.", owner: "BI + Marketing Ops" },
   { key: "sfdc-activity", name: "Salesforce Tasks", status: "missing", unlocks: "\"Summarize the last 3 interactions\" with real call notes and emails", ask: "Add sf_task (WhoId, WhatId, AccountId, OwnerId, ActivityDate, Type, Subject, CallDisposition, Description, Outreach sequence fields) to the Genie space.", owner: "BI" },
   { key: "intent", name: "Intent and website-visit signals", status: "missing", interim: "signals", unlocks: "High-intent accounts in the hit list, engagement score boost, \"call now\" triggers", ask: "Account-level feed (ZoomInfo intent / 6sense / Bombora / Marketo web activity): account name + SFDC account id, signal type, topic, score, first_seen, last_seen. Daily.", owner: "Marketing Ops + BI" },
   { key: "outreach-sequences", name: "Outreach sequence and step performance", status: "missing", interim: "seqstats", unlocks: "Open, reply and meeting rates per sequence next to the pipeline each one produced", ask: "Table per sequence (and per step) with: sequence_id, sequence_name, owner, enabled, active_prospects, delivered, opened, clicked, replied, positive_replied, meetings_booked, last_used_at.", owner: "Ops (Outreach admin) + BI" },
@@ -1530,6 +1619,8 @@ const IMPORTS = {
     map: (r) => { const sdr = pick(r, "sdr", "assigned", "assigned_to", "sdr_name", "event_owner", "owner", "created_by"); const d = parseDay(pick(r, "meeting_date", "start_date", "start", "start_date_time", "date", "activity_date")); if (!sdr || !d) return null; const acct = pick(r, "account", "account_name", "company", "related_to") || ""; const contact = pick(r, "contact", "name", "contact_name", "attendee") || ""; const q = pick(r, "qualified", "qualified_meeting_count", "qualified_meetin_count", "qualified_count", "qualified_meeting"); return { id: slug(sdr + "-" + d + "-" + acct + "-" + contact).slice(0, 140), doc: { sdr: String(sdr).trim(), date: d, stage: String(pick(r, "meeting_stage", "stage", "status") || ""), outcome: String(pick(r, "qualified_outcome", "qualified_meeting_outcome", "disposition", "outcome") || ""), qualified: q == null || q === "" ? null : String(q), account: String(acct), contact: String(contact), opportunity: String(pick(r, "opportunity", "opportunity_name", "related_opportunity", "opp") || ""), ae: String(pick(r, "ae", "am", "account_manager", "assigned_am", "account_owner") || "") } }; } },
   seqstats: { title: "Outreach sequence stats", coll: "seqsnap", snapshot: true, header: "Sequence ID,Sequence Name,Owner,Prospects - Total,Prospects - Active,Prospects - Bounced,Prospects - Opted Out,Prospects - Delivered,Prospects - Opened,Prospects - Clicked,Prospects - Replied,Tags", help: "Upload the full Sequence Stats export from Outreach as-is. Each import replaces the previous snapshot, so sequences removed in Outreach drop off too.",
     map: (r) => { const name = pick(r, "sequence_name", "sequence", "name"); if (!name) return null; const n = (...k) => num(pick(r, ...k)) || 0; return { id: String(pick(r, "sequence_id", "id") || slug(name)), name: String(name).trim(), owner: String(pick(r, "owner") || ""), tags: String(pick(r, "tags") || ""), total: n("prospects_total", "prospects", "total_prospects"), active: n("prospects_active", "active_prospects", "active"), paused: n("prospects_paused"), failed: n("prospects_failed"), bounced: n("prospects_bounced", "bounced"), optedOut: n("prospects_opted_out", "opted_out"), finished: n("prospects_finished", "finished"), delivered: n("prospects_delivered", "delivered"), opened: n("prospects_opened", "opened"), clicked: n("prospects_clicked", "clicked"), replied: n("prospects_replied", "replied"), emailsDelivered: n("emails_deliveries", "emails_delivered"), emailOpens: n("emails_opens"), emailReplies: n("emails_replies") }; } },
+  leads: { title: "Salesforce leads report", coll: "leads", header: "Lead Owner,Lead ID,First Name,Last Name,Title,Company / Account,Lead Status,Lead Source,Create Date,Last Activity,Lead Score", help: "Export a Salesforce leads report (one SDR's or the team's) as CSV. Lead Owner decides which SDR's Leads tab a row shows on. Email and phone columns are ignored. Re-importing updates matching leads.",
+    map: (r) => { const owner = pick(r, "lead_owner", "owner", "owner_name", "sdr"); const nm = pick(r, "name", "full_name", "lead_name") || [pick(r, "first_name"), pick(r, "last_name")].filter(Boolean).join(" "); if (!owner || !nm) return null; const company = pick(r, "company_account", "company", "account", "account_name") || ""; const id = pick(r, "lead_id", "id"); return { id: id ? "l" + slug(id) : slug(owner + "-" + nm + "-" + company).slice(0, 140), doc: { owner: String(owner).trim(), id: id ? String(id) : null, name: String(nm).trim(), company: String(company), title: String(pick(r, "title") || ""), status: String(pick(r, "lead_status", "status") || ""), source: String(pick(r, "lead_source", "source") || ""), created: parseDay(pick(r, "create_date", "created_date", "created")), lastAct: parseDay(pick(r, "last_activity", "last_activity_date")), score: num(pick(r, "lead_score", "score", "rating")) } }; } },
   signals: { title: "Account signals (intent, web visits, opens, clicks)", coll: "signals", header: "account,type,topic,score,date", help: "One row per account signal. Type is intent, web_visit, email_open, email_click or similar. Score 0–100.",
     map: (r) => { const acct = pick(r, "account", "company", "account_name", "company_name"); if (!acct) return null; const d = parseDay(pick(r, "date", "last_seen", "signal_date")) || iso(today0()); const type = pick(r, "type", "signal", "signal_type") || "intent"; const topic = pick(r, "topic", "keyword") || ""; return { id: slug(acct + "-" + type + "-" + topic).slice(0, 70) + "_" + d, doc: { account: String(acct).trim(), type: String(type), topic: String(topic), score: num(pick(r, "score", "intent_score")) ?? 50, date: d } }; } }
 };
@@ -1596,7 +1687,7 @@ function auditPanel() {
     table("audit", [{ key: "f", label: "Field", get: x => x[0], cell: x => x[0] }, { key: "n", label: "Filled", num: true, get: x => num(pick(r, x[1])), cell: x => fmtN(num(pick(r, x[1]))) }, { key: "p", label: "Fill rate", num: true, get: x => x[2] ? (num(pick(r, x[1])) || 0) / x[2] : null, cell: x => { const p = x[2] ? (num(pick(r, x[1])) || 0) / x[2] : null; return el("span", { class: "pill " + (p == null ? "" : p >= 0.7 ? "good" : p >= 0.3 ? "warn" : "crit"), text: fmtPct(p, 1) }); } }, { key: "b", label: "Of", sortable: false, cell: x => x[2] === sdr ? "SDR opps" : "all opps" }], items));
 }
 function importCard(key, m) {
-  const n = { meetings: S.meetings.length, seqstats: S.seqStats.length, signals: S.signals.length }[key];
+  const n = { meetings: S.meetings.length, seqstats: S.seqStats.length, signals: S.signals.length, leads: S.leads.length }[key];
   const label = key === "seqstats" && S.seqMeta ? "export of " + fmtDay(S.seqMeta.exportDate || parseDay(S.seqMeta.importedAt)) : null;
   const ta = el("textarea", { class: "inp", id: "imp-" + key, placeholder: m.header + "\n…", "aria-label": m.title + " CSV" });
   const status = el("div", { class: "small muted" });
