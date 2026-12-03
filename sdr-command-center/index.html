@@ -200,7 +200,7 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; }
 .src-card code, code { font-family: var(--font-mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 .tip { position: fixed; pointer-events: none; z-index: 50; background: var(--ink); color: var(--surface); font-size: 12px; padding: 6px 9px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, calc(-100% - 10px)); }
 .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 9px 14px; border-radius: var(--r-md); font-size: 13px; z-index: 60; }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: var(--surface); }
+.seg { align-self: flex-start; max-width: 100%; overflow-x: auto; display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; background: var(--surface); }
 .seg button { border: 0; background: none; padding: 8px 16px; font-weight: 600; font-size: 13.5px; color: var(--ink-2); cursor: pointer; border-right: 1px solid var(--line); }
 .seg button:last-child { border-right: 0; }
 .seg button[aria-selected="true"] { background: var(--ink); color: var(--surface); }
@@ -245,7 +245,7 @@ const SF_Q = "query_space_01f1d490a74b1beb97a053fe8249ca6b";
 const SF_P = "poll_response_01f1d490a74b1beb97a053fe8249ca6b";
 const DAY = 86400000;
 const VIEWS = [
-  ["pace", "Pace"], ["meetings", "Meetings"], ["reps", "Reps"], ["power-hour", "Power Hour"], ["at-risk", "At-Risk"],
+  ["pace", "Pace"], ["meetings", "Meetings"], ["reps", "Rep view"], ["power-hour", "Power Hour"], ["at-risk", "At-Risk"],
   ["sequences", "Sequences"], ["strategy", "Strategy"], ["ask", "Ask Claude"], ["follow-ups", "Follow-ups"],
   ["goals", "Goals"], ["sources", "Data sources"]
 ];
@@ -262,7 +262,7 @@ const PRODUCTS = ["Trust Lifecycle Manager", "CertCentral / TLS", "Software Trus
 const S = {
   mcp: null, db: null, sample: null, user: null, downloads: null, perms: null,
   settings: structuredClone(DEFAULT_SETTINGS),
-  repDocs: {}, meetings: [], seqStats: [], signals: [], strategy: [], sources: {},
+  repDocs: {}, meetings: [], territory: {}, terrSugg: {}, viewer: null, seqStats: [], signals: [], strategy: [], sources: {},
   sf: {}, sfStatus: {}, dbReady: false,
   period: "quarter", rep: "", scope: "all", view: "pace",
   chat: [], chatBusy: false, fu: { out: null, busy: false }, proposals: null
@@ -485,6 +485,7 @@ function subscribe() {
   const coll = (name, fn) => db.collection(name).onSnapshot(s => { fn(s.docs.map(d => ({ _id: d.id, ...d.data() }))); S.dbReady = true; bgRender(); }, err(name));
   coll("reps", (a) => { S.repDocs = Object.fromEntries(a.map(r => [r._id, r])); });
   coll("meetings", (a) => { S.meetings = a; });
+  coll("territory", (a) => { S.territory = Object.fromEntries(a.map(t => [t._id, t])); });
   coll("seqsnap", (a) => { const meta = a.find(d => d._id === "meta") || null; const chunks = a.filter(d => /^c\d+$/.test(d._id)).sort((x, y) => +x._id.slice(1) - +y._id.slice(1)); S.seqMeta = meta; S.seqStats = meta ? chunks.slice(0, meta.chunks).flatMap(d => Array.isArray(d.rows) ? d.rows : []) : []; });
   coll("signals", (a) => { S.signals = a; });
   coll("strategy", (a) => { S.strategy = a.sort((x, y) => (x.order ?? 0) - (y.order ?? 0)); });
@@ -874,13 +875,140 @@ function weeklyRecap() {
     `• Quarter to date: ${TQ.actual != null ? fmtN(TQ.actual) + " / " + fmtN(TQ.goal) + " qualified meetings (" + fmtPct(TQ.goal ? TQ.actual / TQ.goal : null) + ") · " : ""}${fmtN(TO.actual)} / ${fmtN(TO.goal)} opportunities (${fmtPct(TO.goal ? TO.actual / TO.goal : null)})`
   ].filter(Boolean).join("\n");
 }
+const DEFAULT_INITIATIVES = ["PQC", "TLM", "C2PA", "AI Trust"];
+const INIT_HINTS = { "PQC": /pqc|quantum|post.?quantum|qs ?360|wqrd|crypto.?agil/i, "TLM": /\btlm\b|trust lifecycle|\bclm\b|crush ?47|47.?day/i, "C2PA": /c2pa|content cred|provenance|document trust|\bdtm\b/i, "AI Trust": /ai trust|\bai\b|agentic|model/i };
+const initiatives = () => (Array.isArray(S.settings.initiatives) && S.settings.initiatives.length ? S.settings.initiatives : DEFAULT_INITIATIVES);
+function initHint(name) { if (INIT_HINTS[name]) return INIT_HINTS[name]; const words = String(name).split(/\s+/).filter(w => w.length > 2).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")); return words.length ? new RegExp(words.join("|"), "i") : /$^/; }
+function viewerRep(names) { const n = S.viewer?.name; if (!n) return null; return names.find(x => K(x) === K(n)) || null; }
+function repViewName(names) { if (S.rep) return S.rep; const saved = lsGet("repView"); if (saved && names.includes(saved)) return saved; return viewerRep(names) || names[0]; }
+function terr(name) { const t = S.territory[K(name)] || {}; return { accounts: Array.isArray(t.accounts) ? t.accounts : [], plays: t.plays && typeof t.plays === "object" ? t.plays : {}, updatedAt: t.updatedAt }; }
+function saveTerr(name, patch) {
+  const k = K(name); const cur = terr(name); S.territory[k] = { ...cur, ...patch, rep: name, updatedAt: new Date().toISOString() };
+  saveLater("terr-" + k, () => dbSet("territory/" + k, S.territory[k]), 500); render();
+}
+function repAMs(name) { const d = S.repDocs[K(name)] || {}; return Array.isArray(d.ams) ? d.ams : []; }
+function saveAMs(name, ams) { const d = S.repDocs[K(name)] || {}; S.repDocs[K(name)] = { ...d, name: d.name || name, ams }; dbSet("reps/" + K(name), S.repDocs[K(name)]); render(); }
+
 function viewReps() {
   const names = filterRep(teamReps().map(n => ({ name: n }))).map(x => x.name);
-  const saved = lsGet("repView"); const name = S.rep || (names.includes(saved) ? saved : names[0]);
+  const name = repViewName(names); const me = viewerRep(names);
+  const sub = lsGet("repSub") || "territory";
   const v = el("div", { class: "view" });
-  const sel = el("select", { class: "inp", id: "repPick", style: "width:auto", onchange: (e) => { lsSet("repView", e.target.value); render(); } }, names.map(n => el("option", { value: n, selected: n === name ? true : null }, n)));
-  v.append(head("Rep scorecard", name || "Pick a rep", "Quota pace, qualified meetings and the sequences producing for this rep.", names.length && !S.rep ? el("div", { class: "field" }, el("label", { for: "repPick", text: "Rep" }), sel) : null));
+  const sel = el("select", { class: "inp", id: "repPick", style: "width:auto", onchange: (e) => { lsSet("repView", e.target.value); render(); } }, names.map(n => el("option", { value: n, selected: n === name ? true : null }, n + (n === me ? " (you)" : ""))));
+  v.append(head("Rep view", name || "Pick a rep", sub === "territory" ? "AMs, their top accounts, the initiatives on each, and the sequences that carry each initiative." : "Quota pace, qualified meetings and the sequences producing for this rep.",
+    el("div", { class: "row" }, me && K(me) === K(name || "") ? el("span", { class: "pill info", text: "Signed in as you" }) : null, names.length && !S.rep ? el("div", { class: "field" }, el("label", { for: "repPick", text: "SDR" }), sel) : null)));
   if (!name) { v.append(sfBlock("repDaily", "your SDR roster") || el("div", { class: "empty", text: "No reps yet. Load quotas on the Goals tab." })); return v; }
+  v.append(el("div", { class: "seg", role: "tablist", "aria-label": "Rep view section" }, [["territory", "Territory & strategy"], ["scorecard", "Scorecard"]].map(([k, l]) => el("button", { type: "button", role: "tab", "aria-selected": String(sub === k), onclick: () => { lsSet("repSub", k); render(); } }, l))));
+  return sub === "scorecard" ? repScorecard(name, v) : territoryView(name, v);
+}
+
+function territoryView(name, v) {
+  const t = terr(name); const ams = repAMs(name); const inits = initiatives();
+  if (!S.db) v.append(el("div", { class: "banner warn", text: "Territory plans can't be saved in this view. Open the page in claude.ai to edit." }));
+  const tagged = (ini) => t.accounts.filter(x => (x.initiatives || []).includes(ini));
+  v.append(el("div", { class: "tiles" },
+    tile("Assigned AMs", fmtN(ams.length), ams.length ? ams.slice(0, 3).join(", ") + (ams.length > 3 ? " +" + (ams.length - 3) : "") : "add them below"),
+    tile("Top accounts", fmtN(t.accounts.length), fmtN(t.accounts.filter(x => (x.initiatives || []).length).length) + " with an initiative"),
+    ...inits.slice(0, 4).map(ini => tile(ini, fmtN(tagged(ini).length) + (tagged(ini).length === 1 ? " account" : " accounts"), fmtN((t.plays[ini] || []).length) + ((t.plays[ini] || []).length === 1 ? " sequence attached" : " sequences attached")))
+  ));
+  // AMs and accounts
+  const amIn = el("input", { class: "inp", id: "amAdd", placeholder: "Add an AM by name", style: "max-width:260px", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); addAM(); } } });
+  const addAM = () => { const n = amIn.value.trim(); if (!n) return; if (ams.some(a => K(a) === K(n))) { toast(n + " is already assigned"); return; } saveAMs(name, [...ams, n]); };
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "AMs and top accounts" }), el("div", { class: "row" }, amIn, el("button", { class: "btn sm", type: "button", onclick: addAM }, "Add AM"), ams.length && S.mcp ? el("button", { class: "btn sm", type: "button", onclick: (e) => suggestAll(name, ams, e.currentTarget) }, "Suggest accounts for all AMs") : null)),
+    ams.length ? el("div", { class: "grid-2" }, ams.map(am => amCard(name, am, t, inits))) : el("div", { class: "empty" }, el("strong", { text: "No AMs assigned yet." }), "Add each AM this SDR supports. Then add their top accounts, or pull suggestions from Salesforce.")));
+  // initiative strategy
+  v.append(el("div", { class: "section" }, el("div", { class: "section-head" }, el("h2", { text: "Initiative strategy" }), el("div", { class: "row" },
+    el("button", { class: "btn sm", type: "button", onclick: (e) => copyText(planMarkdown(name), e.currentTarget) }, "Copy plan"),
+    el("button", { class: "btn sm", type: "button", onclick: () => planToStrategy(name) }, "Add to strategy sheet"),
+    S.sample ? el("button", { class: "btn sm primary", type: "button", onclick: (e) => draftPlan(name, e.currentTarget) }, "Draft account plays with Claude") : null)),
+    el("p", { class: "small muted", style: "margin:0", text: "Tag accounts with initiatives above, then attach the sequences that carry each initiative. Suggestions match the initiative's keywords and are ranked by sequence score." }),
+    el("div", { class: "grid-2" }, inits.map(ini => initCard(name, ini, t))),
+    el("div", { class: "msg bot", id: "planOut", style: "max-width:none", hidden: true }),
+    initEditor()));
+  return v;
+}
+function amCard(rep, am, t, inits) {
+  const accts = t.accounts.filter(x => K(x.am) === K(am));
+  const inp = el("input", { class: "inp", placeholder: "Add account", "aria-label": "Add account for " + am, onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } } });
+  const add = (nm) => { const n = String(nm ?? inp.value).trim(); if (!n) return; if (accts.some(x => normCo(x.name) === normCo(n))) { toast(n + " is already on the list"); return; } saveTerr(rep, { accounts: [...t.accounts, { name: n, am, initiatives: [], notes: "" }] }); };
+  const upd = (acct, patch) => saveTerr(rep, { accounts: t.accounts.map(x => x === acct ? { ...x, ...patch } : x) });
+  const sugg = S.terrSugg?.[K(am)];
+  return el("div", { class: "panel" },
+    el("div", { class: "section-head" }, el("h2", { text: am }), el("div", { class: "row" },
+      S.mcp ? el("button", { class: "btn sm", type: "button", onclick: (e) => suggestAccounts(am, e.currentTarget) }, "Suggest from Salesforce") : null,
+      el("button", { class: "btn sm", type: "button", "aria-label": "Remove " + am, onclick: () => saveAMs(rep, repAMs(rep).filter(a => a !== am)) }, "Remove"))),
+    accts.length ? el("div", { class: "section", style: "gap:8px" }, accts.map(acct => el("div", { style: "display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:8px" },
+      el("div", { class: "row", style: "justify-content:space-between" }, el("span", { class: "cell-main", text: acct.name }), el("button", { class: "btn link small", type: "button", onclick: () => saveTerr(rep, { accounts: t.accounts.filter(x => x !== acct) }) }, "Remove")),
+      el("div", { class: "chips" }, inits.map(ini => { const on = (acct.initiatives || []).includes(ini); return el("button", { type: "button", class: "chip-btn", "aria-pressed": String(on), onclick: () => upd(acct, { initiatives: on ? acct.initiatives.filter(i => i !== ini) : [...(acct.initiatives || []), ini] }) }, ini); })),
+      el("input", { class: "inp", value: acct.notes || "", placeholder: "Notes: champion, timing, current vendor", "aria-label": "Notes for " + acct.name, onchange: (e) => upd(acct, { notes: e.target.value }) })))) : el("span", { class: "small muted", text: "No accounts yet." }),
+    el("div", { class: "row" }, inp, el("button", { class: "btn sm", type: "button", onclick: () => add() }, "Add")),
+    sugg ? (sugg.busy ? el("span", { class: "status-line" }, el("i", { class: "dot busy" }), sugg.stage || "Asking Salesforce…") : sugg.err ? el("span", { class: "small", text: sugg.err }) :
+      el("div", { class: "section", style: "gap:4px" }, el("span", { class: "lbl", text: "Salesforce suggestions · " + am + "'s accounts by open pipeline and last-12-month wins" }),
+        sugg.rows.length ? sugg.rows.slice(0, 10).map(r => el("div", { class: "row", style: "justify-content:space-between" }, el("span", { class: "small" }, el("b", { text: r.account }), " · " + fmtUsd(r.open) + " open · " + fmtUsd(r.won) + " won 12m" + (r.segment ? " · " + r.segment : "")), accts.some(x => normCo(x.name) === normCo(r.account)) ? el("span", { class: "small muted", text: "Added" }) : el("button", { class: "btn sm", type: "button", onclick: () => add(r.account) }, "Add"))) : el("span", { class: "small muted", text: "Salesforce found no accounts owned by " + am + ". Check the spelling matches Salesforce." }))) : null);
+}
+async function suggestAccounts(am, btn) {
+  S.terrSugg = S.terrSugg || {}; S.terrSugg[K(am)] = { busy: true }; if (btn) btn.disabled = true; render();
+  try {
+    const res = await sfAsk(`For opportunities owned by the user whose name (sf_user NAMEX via the opportunity OWNERID) is '${am.replace(/'/g, "")}', excluding deleted and test opportunities, group by account and return the top 15 accounts with columns named exactly: account (account name), open_pipeline_usd (sum of ACV in USD, else AMOUNT_USD, for open opportunities), won_12m_usd (same measure for closed-won opportunities with CLOSEDATE in the last 365 days), open_opps (count open), segment (account_segment_c). Order by open_pipeline_usd + won_12m_usd desc.`, { onStage: (st) => { S.terrSugg[K(am)].stage = st; bgRender(); } });
+    S.terrSugg[K(am)] = { rows: res.rows.map(r => ({ account: pick(r, "account", "account_name") || "—", open: num(pick(r, "open_pipeline_usd")) || 0, won: num(pick(r, "won_12m_usd")) || 0, opps: num(pick(r, "open_opps")) || 0, segment: pick(r, "segment") })).filter(r => r.account !== "—") };
+  } catch (e) { S.terrSugg[K(am)] = { err: sfErrorCopy(e) }; }
+  if (btn) btn.disabled = false; render();
+}
+async function suggestAll(rep, ams, btn) { btn.disabled = true; for (const am of ams) await suggestAccounts(am); btn.disabled = false; }
+function seqOptions() {
+  const all = ["Outbound", "Inbound", "Unclassified"].flatMap(mo => seqAgg({ sdr: false, active: false, region: "All", all: false, motion: mo }).list);
+  return all.filter(x => x.score != null).sort((a, b) => b.score - a.score);
+}
+function initCard(rep, ini, t) {
+  const accts = t.accounts.filter(x => (x.initiatives || []).includes(ini));
+  const chosen = t.plays[ini] || []; const opts = seqOptions(); const byName = new Map(opts.map(x => [slug(x.seq), x]));
+  const re = initHint(ini); const match = opts.filter(x => re.test(x.seq) && !chosen.includes(x.seq));
+  const top = opts.filter(x => !re.test(x.seq) && !chosen.includes(x.seq) && x.motion === "Outbound").slice(0, 25);
+  const sel = el("select", { class: "inp", "aria-label": "Add a sequence to " + ini, style: "min-width:0" }, el("option", { value: "" }, "Add a sequence…"),
+    match.length ? el("optgroup", { label: "Matches " + ini }, match.slice(0, 30).map(x => el("option", { value: x.seq }, x.score + " · " + x.seq))) : null,
+    top.length ? el("optgroup", { label: "Top outbound" }, top.map(x => el("option", { value: x.seq }, x.score + " · " + x.seq))) : null);
+  sel.addEventListener("change", () => { if (sel.value) saveTerr(rep, { plays: { ...t.plays, [ini]: [...chosen, sel.value] } }); });
+  return el("div", { class: "panel" },
+    el("div", { class: "section-head" }, el("h2", { text: ini }), el("span", { class: "small muted", text: fmtN(accts.length) + (accts.length === 1 ? " account · " : " accounts · ") + fmtN(chosen.length) + (chosen.length === 1 ? " sequence" : " sequences") })),
+    el("div", { class: "small", style: "color:var(--ink-2)", text: accts.length ? accts.map(x => x.name + (x.am ? " (" + x.am + ")" : "")).join(" · ") : "No accounts tagged yet." }),
+    chosen.length ? el("div", { class: "section", style: "gap:6px" }, chosen.map(seqName => { const x = byName.get(slug(seqName)); return el("div", { class: "row", style: "justify-content:space-between;flex-wrap:nowrap;gap:8px" },
+      el("div", { style: "min-width:0" }, el("div", { class: "small", style: "font-weight:600;overflow-wrap:anywhere", text: seqName }), el("div", { class: "cell-sub", text: x ? [x.motion, "score " + x.score, x.cls.label, x.active != null ? fmtN(x.active) + " active" : "", x.created ? x.created + " opps 180d" : ""].filter(Boolean).join(" · ") : "Not in the current data" })),
+      el("button", { class: "btn link small", type: "button", onclick: () => saveTerr(rep, { plays: { ...t.plays, [ini]: chosen.filter(n => n !== seqName) } }) }, "Remove")); })) : el("span", { class: "small muted", text: opts.length ? (match.length ? match.length + " sequences match " + ini + ". Pick from the list below." : "No sequence names match " + ini + " yet. Pick from top outbound below.") : "Load sequence data to choose sequences." }),
+    opts.length ? sel : null);
+}
+function initEditor() {
+  const inits = initiatives();
+  const inp = el("input", { class: "inp", id: "initAdd", placeholder: "Add an initiative", style: "max-width:220px", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } } });
+  const save = (list) => { S.settings.initiatives = list; dbSet("config/settings", { ...S.settings }); render(); };
+  const add = () => { const n = inp.value.trim(); if (n && !inits.includes(n)) save([...inits, n]); };
+  return el("div", { class: "row", style: "border-top:1px solid var(--line);padding-top:10px" }, el("span", { class: "lbl", text: "Team initiatives" }),
+    inits.map(i => el("span", { class: "pill plain" }, i, el("button", { type: "button", class: "btn link small", "aria-label": "Remove initiative " + i, style: "margin-left:4px", onclick: () => save(inits.filter(x => x !== i)) }, "×"))),
+    inp, el("button", { class: "btn sm", type: "button", onclick: add }, "Add"), el("span", { class: "small muted", text: "Shared by the whole team." }));
+}
+function planMarkdown(rep) {
+  const t = terr(rep); const opts = new Map(seqOptions().map(x => [slug(x.seq), x]));
+  const L = [`# ${rep} · territory plan`, "", "## AMs and top accounts"];
+  repAMs(rep).forEach(am => { L.push(`- **${am}**`); t.accounts.filter(x => K(x.am) === K(am)).forEach(x => L.push(`  - ${x.name}${(x.initiatives || []).length ? " · " + x.initiatives.join(", ") : ""}${x.notes ? " · " + x.notes : ""}`)); });
+  L.push("", "## Initiatives");
+  initiatives().forEach(ini => { const ac = t.accounts.filter(x => (x.initiatives || []).includes(ini)); const sq = t.plays[ini] || []; if (!ac.length && !sq.length) return; L.push(`### ${ini}`, `Accounts: ${ac.map(x => x.name + (x.am ? " (" + x.am + ")" : "")).join(", ") || "none yet"}`, "Sequences:"); sq.forEach(n => { const x = opts.get(slug(n)); L.push(`- ${n}${x ? ` (score ${x.score}, ${x.cls.label})` : ""}`); }); L.push(""); });
+  return L.join("\n");
+}
+async function planToStrategy(rep) {
+  const t = terr(rep); let n = 0;
+  for (const ini of initiatives()) { const sq = t.plays[ini] || []; const ac = t.accounts.filter(x => (x.initiatives || []).includes(ini)); if (!sq.length) continue;
+    await savePlay({ name: `${rep} · ${ini}`, motion: "Outbound", sequences: sq.join("; "), region: repCfg(rep).region || "", cadence: "Always-on", status: "Pilot", expected: 0, owner: rep, notes: "Accounts: " + (ac.map(x => x.name).join(", ") || "none tagged") }); n++; }
+  toast(n ? "Added " + n + " plays to the strategy sheet" : "Attach sequences to an initiative first");
+}
+async function draftPlan(rep, btn) {
+  const out = $("planOut"); if (!out) return; btn.disabled = true; out.hidden = false; out.textContent = "Thinking…";
+  const t = terr(rep); const opts = new Map(seqOptions().map(x => [slug(x.seq), x]));
+  const data = { sdr: rep, ams: repAMs(rep), accounts: t.accounts.map(x => ({ account: x.name, am: x.am, initiatives: x.initiatives, notes: x.notes })), initiatives: Object.fromEntries(initiatives().map(i => [i, (t.plays[i] || []).map(n => { const x = opts.get(slug(n)); return x ? { sequence: n, score: x.score, verdict: x.cls.label, replyRate: x.replyRate && +x.replyRate.toFixed(3), opps180d: x.created } : { sequence: n }; })])) };
+  try { await S.sample(`You are an SDR manager at DigiCert. Using only the data below, write this SDR's account plan for the quarter: for each initiative, which accounts to work first and why (one line each), which attached sequence to lead with and which to follow with, one AM coordination step per AM, and any initiative with accounts but no sequence (or sequences but no accounts) to fix. Keep it to short lines, no tables. The SDR is measured on qualified meetings and opportunities.\n\nDATA:\n${JSON.stringify(data)}`, { onText: ({ text }) => out.textContent = text }); }
+  catch (e) { out.textContent = e.text || sampleErr(e); }
+  btn.disabled = false;
+}
+
+function repScorecard(name, v) {
   const r = paceRows(S.period).find(x => K(x.name) === K(name));
   if (!r) { v.append(el("div", { class: "empty", text: "No data for this rep yet." })); return v; }
   const clk = periodClock(S.period); const qr = S.settings.qualRate; const m = r.mtg;
@@ -1549,7 +1677,7 @@ function route() { const h = location.hash.replace("#", ""); S.view = RENDER[h] 
   use("db").then(db => { S.db = db; if (db) subscribe(); render(); });
   use("sample").then(s => { S.sample = s; render(); });
   use("downloads").then(d => { S.downloads = d; });
-  use("user").then(u => { S.user = u; });
+  use("user").then(async u => { S.user = u; if (u) { try { S.viewer = await u.me(); } catch { } bgRender(); } });
   Promise.all([use("mcp"), use("permissions")]).then(async ([mcp, perms]) => {
     S.mcp = mcp; S.perms = perms; paintSfState(); render();
     if (!mcp) return;
