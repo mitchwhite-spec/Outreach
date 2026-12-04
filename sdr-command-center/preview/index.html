@@ -293,7 +293,7 @@ button.lrow { cursor: pointer; } button.lrow:hover .q-name { color: var(--accent
 <header class="topbar">
   <div class="gut"><div class="topbar-row">
     <div class="brand"><div class="brand-mark">digicert<span>·</span>SDR</div><div class="brand-sub" id="scopeTitle">Command Center</div></div>
-    <input class="inp top-search" id="topSearch" type="search" placeholder="Search sequences: PQC, TLM, 47 day…" aria-label="Search sequences">
+    <input class="inp top-search" id="topSearch" type="search" placeholder="Search sequences or ask a question…" aria-label="Search sequences or ask Claude">
     <div class="top-pills" id="kpis"></div>
     <div class="mast-ctl">
       <select id="period" class="inp sel-sm" aria-label="Period">
@@ -319,19 +319,13 @@ const SF_Q = "query_space_01f1d490a74b1beb97a053fe8249ca6b";
 const SF_P = "poll_response_01f1d490a74b1beb97a053fe8249ca6b";
 const DAY = 86400000;
 const NAV = [
-  { k: "week", label: "Week Plan", min: "guest" },
-  { k: "reps", label: "Rep 1:1s", sdrLabel: "My territory", min: "sdr" },
-  { k: "power-hour", label: "Power Hour", min: "sdr" },
-  { k: "meetings", label: "Meetings", min: "manager" },
-  { k: "pace", label: "Team pace", min: "manager" },
-  { k: "at-risk", label: "At-Risk", min: "manager" },
-  { k: "sequences", label: "Sequences", min: "sdr" },
-  { k: "strategy", label: "Strategy", min: "manager" },
-  { k: "follow-ups", label: "Follow-ups", min: "sdr" },
-  { k: "ask", label: "Ask Claude", min: "sdr" },
-  { k: "goals", label: "Goals", min: "manager" },
-  { k: "sources", label: "Data sources", min: "manager" },
-  { k: "access", label: "Access", min: "director" }
+  { k: "week", label: "Home", min: "guest", nav: true },
+  { k: "reps", label: "Reps", sdrLabel: "My territory", min: "sdr", nav: true },
+  { k: "sequences", label: "Sequences", min: "sdr", nav: true },
+  { k: "setup", label: "Setup", min: "manager", nav: true, also: ["goals", "access", "sources"] },
+  { k: "power-hour", label: "Power Hour", min: "sdr" }, { k: "meetings", label: "Meetings", min: "manager" }, { k: "pace", label: "Team pace", min: "manager" },
+  { k: "at-risk", label: "At-Risk", min: "manager" }, { k: "strategy", label: "Strategy", min: "manager" }, { k: "follow-ups", label: "Follow-ups", min: "sdr" },
+  { k: "ask", label: "Ask Claude", min: "sdr" }, { k: "goals", label: "Goals", min: "manager" }, { k: "sources", label: "Data sources", min: "manager" }, { k: "access", label: "Access", min: "director" }
 ];
 const M365 = "Microsoft 365", M365_SEARCH = "outlook_email_search";
 const DEFAULT_SETTINGS = {
@@ -1455,7 +1449,7 @@ function keywordEditor() {
 function viewSequences() {
   const v = el("div", { class: "view" });
   const meta = S.seqMeta;
-  v.append(head("Sequence performance", "Which sequences work", "Outreach engagement (from the latest sequence stats export) joined to the opportunities Salesforce credits to each sequence as last touch in the last 180 days."));
+  v.append(head("Sequences", "Which sequences work", null));
   if (!S.sf.seqRep && !S.seqStats.length) { v.append(sfBlock("seqRep", "sequence attribution")); return v; }
   const f0 = seqFilter(); const query = lsGet("seqQuery") || ""; const Q = parseSeqQuery(query);
   const qm = Q.filters.motion ? ["Outbound", "Inbound", "Unclassified"].find(mo => mo.toLowerCase().startsWith(Q.filters.motion.toLowerCase().slice(0, 2))) : null;
@@ -1476,8 +1470,7 @@ function viewSequences() {
     tile(f.motion + " sequences", fmtN(shown.length), fmtN(shown.filter(x => (x.active || 0) > 0).length) + " with active prospects" + (f.all ? "" : " · " + fmtN(a.list.length - shown.length) + " with no data hidden")),
     tile("Median reply rate", S.seqStats.length ? fmtPct(a.p50, 1) : "—", S.seqStats.length ? "top quartile ≥ " + fmtPct(a.p75, 1) : [srcTag("missing", "No Outreach stats"), gapLink("Import")]),
     tile("Attributed opportunities", fmtN(a.totC), fmtN(a.totW) + " won · " + fmtPct(a.teamWR, 1) + " win rate to date"),
-    tile("Proven", fmtN(cnt("Proven")), el("span", { class: "pill good", text: "keep always-on" })),
-    tile("Underused", fmtN(cnt("Underused")), el("span", { class: "pill info", text: "enroll more" })),
+    tile("Proven / underused", fmtN(cnt("Proven")) + " / " + fmtN(cnt("Underused")), "keep always-on / enroll more"),
     tile("Fix or retire", fmtN(cnt("Retire") + cnt("Low response") + cnt("Deliverability") + cnt("Replies, no pipeline")), el("span", { class: "pill warn", text: a.list.filter(x => x.flags.length && (x.active || 0) > 0).length + " active with list-health flags" }))
   ));
   v.append(el("div", { class: "section-head" },
@@ -1509,7 +1502,7 @@ function viewSequences() {
       { key: "last", label: "Last opp", cell: x => fmtDay(x.last) },
       can("manager") ? { key: "add", label: "", sortable: false, cell: x => el("button", { class: "btn sm", type: "button", onclick: () => addPlayFromSeq(x) }, "Add to strategy") } : null
     ].filter(Boolean), shown, { sort: "score" }) : el("div", { class: "empty", text: "No sequences match these filters." })));
-  v.append(el("div", { class: "panel" }, el("h2", { text: "How to read this" }),
+  v.append(el("details", { class: "small", style: "color:var(--ink-2)" }, el("summary", { style: "cursor:pointer", text: "How the score and verdicts work" }),
     el("ul", { class: "small", style: "margin:0;padding-left:18px;color:var(--ink-2);display:flex;flex-direction:column;gap:4px" },
       el("li", { text: "Score (0–100) weights pipeline first: opportunities credited in the last 180 days (35) and wins (15), then reply rate (35, discounted below 200 delivered) and list health from bounces and opt-outs (15). Percentiles are against the sequences in view." }),
       el("li", { text: "Outreach stats are lifetime totals for each sequence, while opportunities cover the last 180 days, so Opps / 1k delivered understates sequences that have run for years." }),
@@ -1995,7 +1988,8 @@ function paintChrome() {
   // sidebar
   const sig = signalIndex(); const clk = periodClock(S.period);
   const cnt = { "power-hour": (S.sf.hitList || []).filter(o => inScope(o.rep) && scoreOpp(o, sig.get(normCo(o.account))).nba.k === "call").length, "at-risk": (S.sf.atRisk || []).filter(o => inScope(o.rep) && (o.idle ?? 0) > S.settings.atRiskDays).length, meetings: S.meetings.filter(m => inScope(m.sdr) && inRange(m.date, clk) && isQualified(m) && !isConverted(m)).length };
-  const items = [el("div", { class: "side-label", text: "Views" }), ...NAV.filter(n => can(n.min)).map(n => el("a", { class: "side-item", href: "#" + n.k, "aria-current": S.view === n.k ? "page" : null }, el("span", { class: "side-name", text: r.role === "sdr" && n.sdrLabel ? n.sdrLabel : n.label }), cnt[n.k] ? el("span", { class: "side-cnt", text: cnt[n.k] }) : null))];
+  const items = [...NAV.filter(n => n.nav && can(n.min)).map(n => el("a", { class: "side-item", href: "#" + n.k, "aria-current": S.view === n.k || (n.also || []).includes(S.view) ? "page" : null }, el("span", { class: "side-name", text: r.role === "sdr" && n.sdrLabel ? n.sdrLabel : n.label })))];
+  void cnt;
   if (can("manager")) {
     const all = paceRows(S.period); const by = new Map(all.map(x => [K(x.name), x]));
     const st = (list) => { const q = sumKpi(list, "Q"), o = sumKpi(list, "O"); return worstStatus(o.status, q.status); };
@@ -2007,21 +2001,96 @@ function paintChrome() {
     items.push(el("div", { class: "side-label", text: "Reps" }));
     reps.forEach(n => { const x = by.get(K(n)); items.push(btn("rep:" + n, n, x?.worst, x ? (x.Q.actual != null ? x.Q.actual + "/" + Math.round(x.Q.goal) : x.O.actual + "/" + Math.round(x.O.goal)) : null)); });
   }
-  items.push(el("div", { class: "side-foot" }, el("span", { text: "Signed in as " + realRole().name + " · " + ROLE_LABEL[realRole().role] }), can("director") ? el("a", { href: "#access", class: "btn link small" }, "Manage access") : null));
+  items.push(el("div", { class: "side-foot" }, el("span", { text: "Signed in as " + realRole().name + " · " + ROLE_LABEL[realRole().role] }), can("director") ? el("a", { href: "#setup", class: "btn link small", onclick: () => lsSet("setupSub", "access") }, "Manage access") : null));
   $("side").replaceChildren(...items);
 }
 
 /* ============================== Week Plan ============================== */
 function viewWeek() {
   const r = currentRole(); const clk = periodClock(S.period);
-  const all = paceRows(S.period); const rows = filterRep(all);
+  const all = paceRows(S.period); const rows = filterRep(all); const sp = scopeParts();
   const v = el("div", { class: "view", style: "gap:16px" });
-  if (S.viewAs) v.append(el("div", { class: "banner" }, el("span", { text: "Previewing the page as " + (S.viewAs.role === "director" ? "a director" : S.viewAs.name + " (" + ROLE_LABEL[S.viewAs.role] + ")") + ". This is what they see." }), el("button", { class: "btn sm", type: "button", onclick: () => setViewAs("") }, "Exit preview")));
-  if (r.role === "guest") v.append(el("div", { class: "banner warn", text: "You're viewing team totals only. Ask an admin to add you on the Access page to see your own week." }));
-  v.append(el("div", { class: "view-head" }, el("div", { class: "section", style: "gap:2px" }, el("div", { class: "eyebrow", text: "Week of " + weekLabel() + " · " + clk.label }), el("h1", { text: r.role === "sdr" ? "Your week, " + r.name.split(" ")[0] : r.role === "guest" ? "Team week" : scopeTitle("Team week plan") }))));
-  v.append(el("div", { class: "wp-top" }, quotaPanel(rows, all, r, clk), r.role === "guest" ? el("div") : duePanel(r), el("div", { class: "wp-rail" }, r.role === "guest" ? null : inboxPanel())));
-  if (r.role !== "guest") { v.append(el("div", { class: "wp-two" }, prioritiesPanel(), notesPanel())); v.append(nextStepsPanel(r, rows)); }
+  if (S.viewAs) v.append(el("div", { class: "banner" }, el("span", { text: "Previewing as " + (S.viewAs.role === "director" ? "a director" : S.viewAs.name + " (" + ROLE_LABEL[S.viewAs.role] + ")") + "." }), el("button", { class: "btn sm", type: "button", onclick: () => setViewAs("") }, "Exit preview")));
+  const title = r.role === "sdr" ? "Good " + (new Date().getHours() < 12 ? "morning" : "afternoon") + ", " + r.name.split(" ")[0] : r.role === "guest" ? "Team" : scopeTitle("All teams");
+  v.append(el("div", { class: "section", style: "gap:2px" }, el("div", { class: "eyebrow", text: "Week of " + weekLabel() + " · " + fmtN(clk.left, 0) + " business days left in " + periodShort() }), el("h1", { text: title })));
+  if (r.role === "guest") { v.append(el("div", { class: "banner warn", text: "You're seeing team totals only. Ask an admin to add you on Setup → Access." }), quotaPanel(rows, all, r, clk)); return v; }
+  if (r.role === "sdr") {
+    const pri = managerPriority(r); if (pri) v.append(el("div", { class: "banner" }, el("strong", { text: "This week: " }), el("span", { text: pri.text }), el("span", { class: "muted", text: pri.by ? " · " + pri.by : "" })));
+    v.append(el("div", { class: "wp-top" }, quotaPanel(rows, all, r, clk), todayPanel(r), el("div", { class: "wp-rail" }, inboxPanel())));
+    return v;
+  }
+  const directorView = (r.role === "director" || r.role === "admin") && sp.k === "all";
+  if (directorView) { v.append(el("div", { class: "wp-two" }, teamBoardPanel(all), gapPanel(rows, clk)), risksPanel(rows)); return v; }
+  v.append(el("div", { class: "wp-two" }, quotaPanel(rows, all, r, clk), helpPanel(rows)), el("div", { class: "wp-two" }, thisWeekPanel(r), inboxPanel()));
   return v;
+}
+function managerPriority(r) { const wk = weekIso(); const mgr = repCfg(r.name).manager; const ok = new Set(["all", mgr ? "mgr:" + mgr : "", "rep:" + r.name]); return S.priorities.filter(p => p.week === wk && ok.has(p.scope)).sort((a, b) => (b.created || "") < (a.created || "") ? -1 : 1)[0] || null; }
+function todayPanel(r) {
+  const eow = addDays(weekStart(today0()), 6);
+  const tasks = S.tasks.filter(t => !t.done && K(t.owner || "") === K(r.name) && (!t.due || dayDate(t.due) <= eow)).sort((a, b) => (a.due || "9999") < (b.due || "9999") ? -1 : 1);
+  const gen = genActions(r.name);
+  const all = [...tasks.map(t => ({ t })), ...gen.map(a => ({ a }))];
+  const showAll = !!lsGet("todayAll"); const shown = showAll ? all : all.slice(0, 5);
+  const inp = el("input", { class: "inp", id: "taskText", placeholder: "Add something to do", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); addTask(inp.value, null, r.name); inp.value = ""; } } });
+  return el("div", { class: "pn" }, el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: "Today" }), el("span", { class: "pn-meta", text: all.length ? all.length + " open" : "" })),
+    shown.length ? shown.map(x => x.t ? taskRow(x.t) : actionRow(x.a)) : el("span", { class: "small muted", text: "You're clear. New items appear here from replies, meetings and leads." }),
+    all.length > 5 ? el("button", { type: "button", class: "btn link small", style: "margin-top:6px", onclick: () => { lsSet("todayAll", !showAll); render(); } }, showAll ? "Show top 5" : "Show all " + all.length) : null,
+    S.db ? el("div", { class: "add-row" }, inp) : null);
+}
+function helpPanel(rows) {
+  const allGroups = rows.map(x => ({ x, acts: genActions(x.name) })).filter(g => g.acts.length).sort((a, b) => b.acts.length - a.acts.length);
+  const showAll = !!lsGet("wpAllActs"); const groups = showAll ? allGroups : allGroups.slice(0, 5);
+  return el("div", { class: "pn" }, el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: "Who needs help" }), el("span", { class: "pn-meta", text: allGroups.length ? allGroups.length + " reps with open items" : "" })),
+    groups.length ? groups.map(g => el("div", { class: "section", style: "gap:0;margin-top:4px" }, el("button", { type: "button", class: "btn link small", style: "justify-content:flex-start;font-weight:700", onclick: () => setScope("rep:" + g.x.name) }, el("i", { class: "sdot " + g.x.worst.cls }), " " + g.x.name + " · " + g.acts.length), g.acts.slice(0, 3).map(actionRow))) : el("span", { class: "small muted", text: "Nobody has open items right now." }),
+    allGroups.length > 5 ? el("button", { type: "button", class: "btn link small", style: "margin-top:6px", onclick: () => { lsSet("wpAllActs", !showAll); render(); } }, showAll ? "Show top 5 reps" : "Show all " + allGroups.length + " reps") : null);
+}
+function thisWeekPanel(r) {
+  const wk = weekIso(); const pri = S.priorities.filter(p => p.week === wk && p.scope === S.scope);
+  const eow = addDays(weekStart(today0()), 6);
+  const tasks = S.tasks.filter(t => !t.done && K(t.owner || "") === K(r.name) && (!t.due || dayDate(t.due) <= eow)).sort((a, b) => (a.due || "9999") < (b.due || "9999") ? -1 : 1);
+  const pIn = el("input", { class: "inp", id: "prioText", placeholder: "Add a team priority", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); const t = pIn.value.trim(); if (t) dbSet("priorities/p" + Date.now().toString(36), { text: t, week: wk, scope: S.scope, by: realRole().name, created: new Date().toISOString() }); pIn.value = ""; } } });
+  const tIn = el("input", { class: "inp", id: "taskText", placeholder: "Add a task for yourself", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); addTask(tIn.value, null, r.name); tIn.value = ""; } } });
+  const key = slug(S.scope) + "_" + wk; const n = S.notes[key];
+  const ta = el("textarea", { class: "inp", id: "wpNotes", placeholder: "Notes for the week", style: "min-height:80px" }, n?.text || "");
+  ta.addEventListener("input", () => { const val = ta.value; saveLater("notes-" + key, () => dbSet("notes/" + key, { text: val, scope: S.scope, week: wk, by: realRole().name, at: new Date().toISOString() }), 900); });
+  return el("div", { class: "pn" }, el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: "This week" }), el("span", { class: "pn-meta", text: "Priorities show on your SDRs' home" })),
+    el("div", { class: "sub-label", text: "Priorities" }), pri.map((p, i) => el("div", { class: "task" }, el("span", { class: "tnum", style: "color:var(--accent);font-weight:700", text: String(i + 1) }), el("div", { class: "t-body" }, el("span", { text: p.text })), el("button", { class: "btn link small", type: "button", onclick: () => dbDel("priorities/" + p._id) }, "Remove"))), S.db ? el("div", { class: "add-row" }, pIn) : null,
+    el("div", { class: "sub-label", text: "My tasks" }), tasks.map(taskRow), S.db ? el("div", { class: "add-row" }, tIn) : null,
+    el("div", { class: "sub-label", text: "Notes" }), ta);
+}
+function teamBoardPanel(all) {
+  const mgrs = managersList(); const byTeam = mgrs.length > 1;
+  const groupBy = lsGet("dirGroup") || (byTeam ? "team" : "segment");
+  const keyOf = (x) => groupBy === "team" ? (x.cfg.manager || "Unassigned") : (x.cfg.segment || "Unassigned");
+  const g = new Map(); all.forEach(x => { const k = keyOf(x); if (!g.has(k)) g.set(k, []); g.get(k).push(x); });
+  const teams = [...g.entries()].map(([k, list]) => { const Q = sumKpi(list, "Q"), O = sumKpi(list, "O"); const q = Q.actual != null && Q.goal ? Q.actual / Q.goal : null, o = O.goal ? O.actual / O.goal : null; const at = [q, o].filter(z => z != null); return { k, n: list.length, Q, O, att: at.length ? at.reduce((a, b) => a + b, 0) / at.length : 0, st: worstStatus(Q.status, O.status) }; }).sort((a, b) => b.att - a.att);
+  const v = (k) => (k.actual == null ? "—" : fmtN(k.actual)) + "/" + fmtN(k.goal);
+  const pre = groupBy === "team" ? "mgr:" : "seg:";
+  return el("div", { class: "pn" }, el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: periodShort() + " Leaderboard" }),
+      el("div", { class: "chips" }, [["team", "Teams"], ["segment", "Segments"]].map(([k, l]) => el("button", { type: "button", class: "chip-btn", "aria-pressed": String(groupBy === k), onclick: () => { lsSet("dirGroup", k); render(); } }, l)))),
+    el("div", { class: "lrow lhead" }, el("span", { text: "#" }), el("span", { text: groupBy === "team" ? "Team" : "Segment" }), el("span", { class: "num", text: "Qualified" }), el("span", { class: "num", text: "Opps" }), el("span")),
+    teams.map((t, i) => el("button", { type: "button", class: "lrow", onclick: () => setScope(pre + t.k) }, el("span", { class: "l-rank", text: String(i + 1) }), el("span", { class: "l-name" }, el("span", { class: "q-name", text: groupBy === "team" ? t.k + "'s team" : t.k }), el("span", { class: "q-sub", text: " " + t.n + " reps" })), el("span", { class: "num l-val", text: v(t.Q) }), el("span", { class: "num l-val", text: v(t.O) }), el("i", { class: "sdot " + t.st.cls }))),
+    el("span", { class: "small muted", style: "margin-top:6px", text: "Click a row to see its reps." }));
+}
+function gapPanel(rows, clk) {
+  const line = (label, T) => { const exp = T.expected; const gap = T.actual == null ? null : T.actual - exp; const proj = T.actual == null || !clk.frac ? null : T.actual / clk.frac;
+    return el("tr", null, el("td", { class: "cell-main", text: label }), el("td", { class: "num", text: (T.actual == null ? "—" : fmtN(T.actual)) + " / " + fmtN(T.goal) }), el("td", { class: "num", text: fmtN(exp, 0) }),
+      el("td", { class: "num" }, gap == null ? "—" : el("span", { class: "pill plain " + (gap >= 0 ? "good" : gap > -0.15 * T.goal ? "warn" : "crit"), text: (gap >= 0 ? "+" : "") + fmtN(gap, 0) })),
+      el("td", { class: "num", text: proj == null ? "—" : fmtPct(T.goal ? proj / T.goal : null) }), el("td", { class: "num", text: T.actual == null ? "—" : T.remaining ? fmtN(clk.left ? T.remaining / clk.left : T.remaining, 1) : "Done" })); };
+  return el("div", { class: "pn" }, el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: "Gap to quota" }), el("span", { class: "pn-meta", text: "Day " + fmtN(clk.done, 0) + " of " + clk.total })),
+    el("div", { class: "tbl-wrap", style: "border:0" }, el("table", { class: "tbl" }, el("thead", null, el("tr", null, ["", "Actual / quota", "Should be", "Gap", "Lands at", "Per day"].map((h, i) => el("th", { class: i ? "num" : "", text: h })))),
+      el("tbody", null, line("Qualified meetings", sumKpi(rows, "Q")), line("Opportunities", sumKpi(rows, "O"))))),
+    el("span", { class: "small muted", text: "Pipeline " + fmtUsd(sum(rows, x => x.pipe)) + " · \"Lands at\" assumes the current pace holds." }));
+}
+function risksPanel(rows) {
+  const risks = [];
+  rows.forEach(x => { [["Q", "qualified meetings"], ["O", "opportunities"]].forEach(([k, l]) => { const T = x[k]; if (T.actual != null && T.status.cls === "crit") risks.push({ w: T.remaining, text: x.name + " is at " + fmtPct(T.pace) + " of pace on " + l, sub: fmtN(T.remaining) + " to go", href: "#reps", sc: "rep:" + x.name, sev: 0 }); }); });
+  const open = {}; S.meetings.filter(m => isQualified(m) && !isConverted(m) && daysAgo(m.date) >= 14).forEach(m => { const k = K(m.sdr); (open[k] = open[k] || { rep: m.sdr, n: 0, old: 0 }); open[k].n++; open[k].old = Math.max(open[k].old, daysAgo(m.date)); });
+  Object.values(open).forEach(o => risks.push({ w: o.n * 2, text: o.n + " qualified meetings with no opportunity for " + o.rep, sub: "oldest " + o.old + " days", href: "#meetings", sev: 1 }));
+  (S.sf.atRisk || []).filter(o => (o.idle ?? 0) > S.settings.atRiskDays && o.pipe).sort((a, b) => b.pipe - a.pipe).slice(0, 3).forEach(o => risks.push({ w: o.pipe / 10000, text: fmtUsd(o.pipe) + " at " + o.account + " has gone quiet", sub: o.idle + " days idle · " + o.rep, href: "#at-risk", sev: 1 }));
+  const top = risks.sort((a, b) => a.sev - b.sev || b.w - a.w).slice(0, 5);
+  return el("div", { class: "pn" }, el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: "Top risks" })),
+    top.length ? top.map(x => el("div", { class: "task" }, el("i", { class: "sdot " + (x.sev === 0 ? "crit" : "warn"), style: "margin-top:6px" }), el("div", { class: "t-body" }, el("a", { href: x.href, class: "seq-link", text: x.text, onclick: x.sc ? () => setScope(x.sc) : null }), el("span", { class: "t-sub", text: x.sub })))) : el("span", { class: "small muted", text: "No major risks right now." }));
 }
 function attain(x) { const q = x.Q.actual != null && x.Q.goal ? x.Q.actual / x.Q.goal : null, o = x.O.goal ? x.O.actual / x.O.goal : null; const parts = [q, o].filter(v => v != null); return parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 0; }
 function quotaPanel(rows, all, r, clk) {
@@ -2183,7 +2252,7 @@ function viewAccess() {
   const v = el("div", { class: "view" }); const real = realRole(); const canEdit = rankOf(real) >= ROLE_RANK.director;
   v.append(head("Access", "Who sees what", "Each person gets a role. The role decides their home page, their scope and which views they see. You can preview any role with View as in the top bar."));
   const roles = ["sdr", "manager", "director", "admin"];
-  const views = NAV.map(n => [n.label, n.min]);
+  const views = NAV.filter(n => n.nav).map(n => [n.label + (n.sdrLabel ? " / " + n.sdrLabel : ""), n.min]);
   v.append(el("div", { class: "pn" }, el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: "What each role sees" })),
     el("div", { class: "tbl-wrap" }, el("table", { class: "tbl matrix" }, el("thead", null, el("tr", null, el("th", { text: "View" }), roles.map(r => el("th", { text: ROLE_LABEL[r] })))),
       el("tbody", null, el("tr", null, el("td", { text: "Scope" }), el("td", { text: "Own numbers + team total" }), el("td", { text: "Their team" }), el("td", { text: "All teams (or one)" }), el("td", { text: "All teams" })),
@@ -2212,7 +2281,15 @@ function viewAccess() {
   return v;
 }
 
-const RENDER = { week: viewWeek, pace: viewPace, meetings: viewMeetings, reps: viewReps, "power-hour": viewPowerHour, "at-risk": viewAtRisk, sequences: viewSequences, strategy: viewStrategy, ask: viewAsk, "follow-ups": viewFollowups, goals: viewGoals, sources: viewSources, access: viewAccess };
+function viewSetup() {
+  const tabs = [["goals", "Goals"], ["access", "Access"], ["sources", "Data sources"]].filter(([k]) => k !== "access" || can("director"));
+  const want = lsGet("setupSub") || "goals"; const cur = tabs.some(t => t[0] === want) ? want : "goals";
+  const v = el("div", { class: "view" });
+  v.append(el("div", { class: "seg", role: "tablist", "aria-label": "Setup section" }, tabs.map(([k, l]) => el("button", { type: "button", role: "tab", "aria-selected": String(cur === k), onclick: () => { lsSet("setupSub", k); render(); } }, l))));
+  v.append(({ goals: viewGoals, access: viewAccess, sources: viewSources })[cur]());
+  return v;
+}
+const RENDER = { setup: viewSetup, week: viewWeek, pace: viewPace, meetings: viewMeetings, reps: viewReps, "power-hour": viewPowerHour, "at-risk": viewAtRisk, sequences: viewSequences, strategy: viewStrategy, ask: viewAsk, "follow-ups": viewFollowups, goals: viewGoals, sources: viewSources, access: viewAccess };
 function bgRender() { if (S.view === "follow-ups" || (S.view === "ask" && $("askBox")?.value) || (document.activeElement && /^(wpNotes|taskText|prioText|accName)$/.test(document.activeElement.id))) { applyRoleScope(); paintChrome(); return; } render(); }
 let renderQueued = false;
 function render() {
@@ -2226,7 +2303,7 @@ function render() {
     app.replaceChildren((RENDER[S.view] || viewWeek)());
     if (askVal && $("askBox") && !S.chatBusy) $("askBox").value = askVal;
     if (keepId && $(keepId)) { const n = $(keepId); if (keepVal != null && n.value !== keepVal && n.tagName !== "SELECT") n.value = keepVal; n.focus(); }
-    if (S.view === "ask") { const log = $("chatLog"); log?.lastElementChild?.scrollIntoView({ block: "nearest" }); }
+    if (S.view === "ask") { const log = $("chatLog"); log?.lastElementChild?.scrollIntoView({ block: "nearest" }); if (S.pendingAsk && S.sample && $("askBox") && !S.chatBusy) { $("askBox").value = S.pendingAsk; S.pendingAsk = null; ask(); } }
   });
 }
 function route() { const h = location.hash.replace("#", ""); S.view = RENDER[h] ? h : "week"; window.scrollTo(0, 0); render(); }
@@ -2236,7 +2313,10 @@ function route() { const h = location.hash.replace("#", ""); S.view = RENDER[h] 
   S.period = lsGet("period") || "quarter"; S.scope = lsGet("scope") || "all";
   $("period").value = S.period;
   $("period").addEventListener("change", (e) => { S.period = e.target.value; lsSet("period", S.period); render(); });
-  $("topSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") { lsSet("seqQuery", e.target.value); location.hash = "sequences"; render(); } });
+  $("topSearch").addEventListener("keydown", (e) => { if (e.key !== "Enter") return; const t = e.target.value.trim(); if (!t) return;
+    if (/\?$/.test(t) || /^(who|what|which|how|why|when|where|is|are|does|do|show|list|compare|summarize|tell)\b/i.test(t)) { S.pendingAsk = t; e.target.value = ""; location.hash = "ask"; }
+    else { lsSet("seqQuery", t); location.hash = "sequences"; }
+    render(); });
   $("refreshBtn").addEventListener("click", () => loadAll(Object.values(S.sfStatus).some(s => s.state === "ok")));
   window.addEventListener("hashchange", route);
   loadSfCache(); paintSfState(); route();
