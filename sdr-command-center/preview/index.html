@@ -882,7 +882,9 @@ function seqAgg(opts) {
     else if (stale && !(x.active > 0)) x.cls = V("", "Gone quiet", "No new opportunities in 60+ days and nobody active in it.");
     else x.cls = V("", "Steady", "Middle of the pack.");
   }
-  return { list, teamWR, totC, totW, matched, p25, p50, p75, filter: f };
+  const haveSf = !!S.sf.seqRep;
+  if (!haveSf) list.forEach(x => { x.score = null; x.cls = { k: "", label: "Needs Salesforce", tip: "Load Salesforce data to score this sequence on the pipeline it produced." }; });
+  return { list, teamWR, totC, totW, matched, p25, p50, p75, filter: f, haveSf };
 }
 function sparkline(series, w = 104, h = 26) {
   const max = Math.max(1, ...series.map(s => s.v));
@@ -1119,6 +1121,7 @@ async function suggestAccounts(am, btn) {
 async function suggestAll(rep, ams, btn) { btn.disabled = true; for (const am of ams) await suggestAccounts(am); btn.disabled = false; }
 function seqOptions() {
   const all = ["Outbound", "Inbound", "Unclassified"].flatMap(mo => seqAgg({ sdr: false, active: false, region: "All", all: false, motion: mo }).list);
+  if (!S.sf.seqRep) return all.filter(x => (x.delivered || 0) >= 50).sort((a, b) => (b.replyRate || 0) - (a.replyRate || 0));
   return all.filter(x => x.score != null).sort((a, b) => b.score - a.score);
 }
 function initCard(rep, ini, t) {
@@ -1127,8 +1130,8 @@ function initCard(rep, ini, t) {
   const re = initHint(ini); const match = opts.filter(x => re.test(x.seq) && !chosen.includes(x.seq));
   const top = opts.filter(x => !re.test(x.seq) && !chosen.includes(x.seq) && x.motion === "Outbound").slice(0, 25);
   const sel = el("select", { class: "inp", "aria-label": "Add a sequence to " + ini, style: "min-width:0" }, el("option", { value: "" }, "Add a sequence…"),
-    match.length ? el("optgroup", { label: "Matches " + ini }, match.slice(0, 30).map(x => el("option", { value: x.seq }, x.score + " · " + x.seq))) : null,
-    top.length ? el("optgroup", { label: "Top outbound" }, top.map(x => el("option", { value: x.seq }, x.score + " · " + x.seq))) : null);
+    match.length ? el("optgroup", { label: "Matches " + ini }, match.slice(0, 30).map(x => el("option", { value: x.seq }, (x.score != null ? x.score : fmtPct(x.replyRate)) + " · " + x.seq))) : null,
+    top.length ? el("optgroup", { label: "Top outbound" }, top.map(x => el("option", { value: x.seq }, (x.score != null ? x.score : fmtPct(x.replyRate)) + " · " + x.seq))) : null);
   sel.addEventListener("change", () => { if (sel.value) saveTerr(rep, { plays: { ...t.plays, [ini]: [...chosen, sel.value] } }); });
   return el("div", { class: "panel" },
     el("div", { class: "section-head" }, el("h2", { text: ini }), el("span", { class: "small muted", text: fmtN(accts.length) + (accts.length === 1 ? " account · " : " accounts · ") + fmtN(chosen.length) + (chosen.length === 1 ? " sequence" : " sequences") })),
@@ -1457,13 +1460,15 @@ function viewSequences() {
   const a = seqAgg(f);
   if (Q.active) { a.list = a.list.filter(x => seqMatches(x, Q)); a.totC = sum(a.list, x => x.created); a.totW = sum(a.list, x => x.won); a.teamWR = a.totC ? a.totW / a.totC : 0; }
   const setF = (patch) => { lsSet("seqFilter", { ...f0, ...patch }); render(); };
-  const byMotion = {}; seqAgg({ ...f, motion: "All" }).list.forEach(x => { if ((f.all || x.score != null) && seqMatches(x, Q)) byMotion[x.motion] = (byMotion[x.motion] || 0) + 1; });
+  const byMotion = {}; seqAgg({ ...f, motion: "All" }).list.forEach(x => { if ((f.all || (S.sf.seqRep ? x.score != null : (x.delivered || 0) >= 50)) && seqMatches(x, Q)) byMotion[x.motion] = (byMotion[x.motion] || 0) + 1; });
   v.append(seqSearchBox(Q, query));
+  if (!a.haveSf) { const st = S.sfStatus.seqRep; v.append(el("div", { class: "banner warn" }, el("span", { text: st?.state === "busy" ? "Loading Salesforce opportunity data… scores and verdicts appear when it finishes." : st?.state === "err" ? "Scores are paused: Salesforce didn't load (" + st.err + ")" : "Scores and verdicts are paused until Salesforce opportunity data loads. Without it every sequence would look like it produced no pipeline." }), st?.state === "busy" ? null : S.mcp ? el("button", { class: "btn sm primary", type: "button", onclick: () => runQuery("seqRep") }, "Load Salesforce data") : null)); }
   v.append(el("div", { class: "row", style: "justify-content:space-between" },
     el("div", { class: "seg", role: "tablist", "aria-label": "Motion" }, ["Outbound", "Inbound", "Unclassified"].map(mo => el("button", { type: "button", role: "tab", "aria-selected": String(f.motion === mo), onclick: () => setF({ motion: mo }) }, mo, el("span", { class: "cnt", text: fmtN(byMotion[mo] || 0) })))),
     el("span", { class: "small muted", text: f.motion === "Unclassified" ? "Names with none of IB / Inbound / In / OB / Outbound / Out, and no Inbound or Outbound tag. Rename them to place them." : "Scores and verdicts compare " + f.motion.toLowerCase() + " sequences only. Classified by name: " + (f.motion === "Inbound" ? "IB, Inbound or In" : "OB, Outbound or Out") + "; the Outreach tag decides when the name has neither." })));
   const chip = (label, on, fn) => el("button", { type: "button", class: "chip-btn", "aria-pressed": String(!!on), onclick: fn }, label);
-  const shown = f.all ? a.list : a.list.filter(x => x.score != null);
+  const keep = (x) => a.haveSf ? x.score != null : (x.delivered || 0) >= 50;
+  const shown = f.all ? a.list : a.list.filter(keep);
   const cnt = (k) => a.list.filter(x => x.cls.label === k).length;
   const ranked = a.list.filter(x => x.score != null);
   v.append(el("div", { class: "tiles" },
