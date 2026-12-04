@@ -651,6 +651,79 @@ function nbaPill(n) { return el("span", { class: "nba " + n.k, title: n.r }, n.a
 
 const isSdrSeq = (name, tags) => /\bsdrs?\b/i.test(String(name || "")) || String(tags || "").split(",").some(t => t.trim().toUpperCase() === "SDR");
 const seqRegion = (name) => ((String(name || "").match(/\b(AMS|AMR|EMEA|APJ)\b/i) || [""])[0].toUpperCase().replace("AMR", "AMS"));
+/* ---------- keyword groups and sequence search ---------- */
+const KEYWORD_GROUPS = {
+  "PQC": ["pqc", "post quantum", "post quantum cryptography", "quantum", "quantum safe", "qs360", "qs 360", "wqrd", "world quantum readiness", "quantum readiness", "quantum central", "crypto agility", "cryptographic agility"],
+  "TLM": ["tlm", "trust lifecycle", "trust lifecycle manager", "clm", "certificate lifecycle", "crush 47", "crush47", "47 day", "47 days", "47 day validity", "validity changes"],
+  "C2PA": ["c2pa", "content credentials", "content provenance", "provenance", "document trust", "document signing"],
+  "AI Trust": ["ai trust", "ai", "agentic", "ai agent", "ai agents", "model signing", "ai round table"],
+  "DNS": ["dns", "ultradns", "ultra dns", "spf", "dmarc", "lookup limit"],
+  "Code signing": ["code signing", "software trust", "stm", "keylocker", "ci cd", "devops"],
+  "Device trust": ["device trust", "iot", "matter"],
+  "Entrust": ["entrust"],
+  "Events": ["webinar", "summit", "event", "trust summit", "trust exchange", "round table", "roundtable", "rsa", "attended", "registered", "happy hour", "lunch"],
+  "Account review": ["account review", "existing account", "existing customer", "customers", "handoff", "hand off", "new am", "account takeover", "renewal"],
+  "Contact us": ["contact us", "form fill", "chat", "free trial"]
+};
+const normTxt = (s) => " " + String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+function kwGroups() { const custom = S.settings.keywordGroups && typeof S.settings.keywordGroups === "object" ? S.settings.keywordGroups : {}; return { ...KEYWORD_GROUPS, ...custom }; }
+function groupFor(t) { const n = normTxt(t); return Object.entries(kwGroups()).find(([k, arr]) => normTxt(k) === n || (arr || []).some(a => normTxt(a) === n)) || null; }
+function termOf(raw, exact) {
+  const base = normTxt(raw).trim(); if (!base) return null;
+  if (exact) return { label: "“" + raw + "”", phrases: [base], whole: true };
+  const g = groupFor(raw);
+  if (!g) return { label: raw, phrases: [base], whole: false };
+  return { label: g[0], group: g[0], phrases: [...new Set([normTxt(g[0]).trim(), ...(g[1] || []).map(a => normTxt(a).trim()), base])].filter(Boolean), whole: true };
+}
+function parseSeqQuery(q) {
+  const out = { groups: [], excl: [], filters: {}, active: false, raw: q || "" };
+  if (!q || !q.trim()) return out;
+  // turn multi-word aliases outside quotes into single group tokens, longest first
+  const keys = Object.keys(kwGroups());
+  const aliases = Object.entries(kwGroups()).flatMap(([k, arr]) => [k, ...(arr || [])].map(a => [a, k])).filter(([a]) => /\s/.test(a.trim())).sort((x, y) => y[0].length - x[0].length);
+  const parts = q.split(/("[^"]*")/);
+  const prepped = parts.map(p => {
+    if (/^".*"$/.test(p)) return p;
+    let s = " " + p + " ";
+    for (const [a, k] of aliases) { const re = new RegExp("(^|[^A-Za-z0-9])" + a.trim().split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^A-Za-z0-9]+") + "(?=[^A-Za-z0-9]|$)", "gi"); s = s.replace(re, (m, pre) => pre + "§" + keys.indexOf(k) + "§ "); }
+    return s;
+  }).join(" ");
+  const tokens = prepped.match(/-?"[^"]*"|\S+/g) || [];
+  let pendingOr = false;
+  for (let tk of tokens) {
+    if (/^or$/i.test(tk) || tk === "|") { pendingOr = true; continue; }
+    const fm = tk.match(/^(motion|region|owner|verdict|is|score|active):(.+)$/i);
+    if (fm) { out.filters[fm[1].toLowerCase() === "is" ? "verdict" : fm[1].toLowerCase()] = fm[2].replace(/"/g, "").replace(/_/g, " "); continue; }
+    const neg = tk.startsWith("-") && tk.length > 1; if (neg) tk = tk.slice(1);
+    let term;
+    const gm = tk.match(/^§(\d+)§$/);
+    if (gm) term = termOf(keys[+gm[1]]);
+    else if (/^".*"$/.test(tk)) term = termOf(tk.slice(1, -1), true);
+    else term = termOf(tk);
+    if (!term) continue;
+    if (neg && term.group && !gm && normTxt(tk) !== normTxt(term.group)) term = termOf(tk, true);
+    if (neg) out.excl.push(term);
+    else if (pendingOr && out.groups.length) out.groups[out.groups.length - 1].push(term);
+    else out.groups.push([term]);
+    pendingOr = false;
+  }
+  out.active = !!(out.groups.length || out.excl.length || Object.keys(out.filters).length);
+  return out;
+}
+function termHit(term, hay) { return term.phrases.some(p => term.whole ? hay.includes(" " + p + " ") : hay.includes(" " + p)); }
+function seqMatches(x, Q) {
+  if (!Q.active) return true;
+  const hay = normTxt(x.seq + " " + (x.stat?.tags || ""));
+  if (!Q.groups.every(g => g.some(t => termHit(t, hay)))) return false;
+  if (Q.excl.some(t => termHit(t, hay))) return false;
+  const F = Q.filters;
+  if (F.region && x.region !== F.region.toUpperCase().replace("AMR", "AMS")) return false;
+  if (F.owner && !normTxt(x.owner).includes(" " + normTxt(F.owner).trim())) return false;
+  if (F.verdict && !x.cls.label.toLowerCase().includes(F.verdict.toLowerCase())) return false;
+  if (F.score && !((x.score ?? -1) >= (num(F.score) ?? 0))) return false;
+  if (F.active && /^(yes|true|1|y)$/i.test(F.active) && !((x.active || 0) > 0)) return false;
+  return true;
+}
 function seqMotion(name, tags) {
   const s = String(name || "");
   const pos = (re) => s.search(re);
@@ -879,7 +952,7 @@ function weeklyRecap() {
 const DEFAULT_INITIATIVES = ["PQC", "TLM", "C2PA", "AI Trust"];
 const INIT_HINTS = { "PQC": /pqc|quantum|post.?quantum|qs ?360|wqrd|crypto.?agil/i, "TLM": /\btlm\b|trust lifecycle|\bclm\b|crush ?47|47.?day/i, "C2PA": /c2pa|content cred|provenance|document trust|\bdtm\b/i, "AI Trust": /ai trust|\bai\b|agentic|model/i };
 const initiatives = () => (Array.isArray(S.settings.initiatives) && S.settings.initiatives.length ? S.settings.initiatives : DEFAULT_INITIATIVES);
-function initHint(name) { if (INIT_HINTS[name]) return INIT_HINTS[name]; const words = String(name).split(/\s+/).filter(w => w.length > 2).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")); return words.length ? new RegExp(words.join("|"), "i") : /$^/; }
+function initHint(name) { const t = termOf(name); if (t && t.group) return { test: (s) => termHit(t, normTxt(s)) }; if (INIT_HINTS[name]) return INIT_HINTS[name]; const words = String(name).split(/\s+/).filter(w => w.length > 2).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")); return words.length ? new RegExp(words.join("|"), "i") : /$^/; }
 function viewerRep(names) { const n = S.viewer?.name; if (!n) return null; return names.find(x => K(x) === K(n)) || null; }
 function repViewName(names) { if (S.rep) return S.rep; const saved = lsGet("repView"); if (saved && names.includes(saved)) return saved; return viewerRep(names) || names[0]; }
 function terr(name) { const t = S.territory[K(name)] || {}; return { accounts: Array.isArray(t.accounts) ? t.accounts : [], plays: t.plays && typeof t.plays === "object" ? t.plays : {}, updatedAt: t.updatedAt }; }
@@ -1251,14 +1324,53 @@ function viewAtRisk() {
   return v;
 }
 
+function seqSearchBox(Q, query) {
+  const inp = el("input", { class: "inp", id: "seqSearch", type: "search", value: query, autocomplete: "off", "aria-label": "Search sequences",
+    placeholder: 'Search sequences: PQC · "47 day" · TLM OR C2PA · -entrust · region:emea · is:proven · score:60 · active:yes',
+    oninput: (e) => { const val = e.target.value; saveLater("seqq", () => { lsSet("seqQuery", val); render(); }, 250); },
+    onkeydown: (e) => { if (e.key === "Escape") { lsSet("seqQuery", ""); render(); } } });
+  const setQ = (q) => { lsSet("seqQuery", q); render(); setTimeout(() => $("seqSearch")?.focus(), 0); };
+  const quick = ["PQC", "TLM", "C2PA", "AI Trust", "DNS", "Code signing", "Entrust", "Events", "Account review", "Contact us"];
+  const pills = [];
+  Q.groups.forEach((g, i) => { if (i) pills.push(el("span", { class: "small muted", text: "and" })); g.forEach((t, j) => { if (j) pills.push(el("span", { class: "small muted", text: "or" })); pills.push(el("span", { class: "pill info plain", title: "Matches: " + t.phrases.join(", ") }, t.label + (t.group ? " · " + t.phrases.length + " terms" : ""))); }); });
+  Q.excl.forEach(t => pills.push(el("span", { class: "pill crit plain", title: "Excludes: " + t.phrases.join(", ") }, "not " + t.label)));
+  Object.entries(Q.filters).forEach(([k, val]) => pills.push(el("span", { class: "pill plain" }, k + ": " + val)));
+  const expanded = Q.groups.flat().filter(t => t.group);
+  return el("div", { class: "section", style: "gap:8px" },
+    el("div", { class: "row", style: "flex-wrap:nowrap" }, inp, Q.active ? el("button", { class: "btn sm", type: "button", onclick: () => setQ("") }, "Clear") : null),
+    Q.active ? el("div", { class: "row" }, el("span", { class: "lbl", text: "Searching" }), pills) : el("div", { class: "chips" }, el("span", { class: "lbl", text: "Try" }), quick.map(k => el("button", { type: "button", class: "chip-btn", onclick: () => setQ(k) }, k))),
+    expanded.length ? el("div", { class: "small muted", text: expanded.map(t => t.label + " also matches " + t.phrases.filter(p => p !== normTxt(t.label).trim()).slice(0, 10).join(", ") + (t.phrases.length > 11 ? "…" : "")).join(" · ") }) : null,
+    keywordEditor());
+}
+function keywordEditor() {
+  const groups = kwGroups(); const custom = S.settings.keywordGroups || {};
+  const save = (k, list) => { const next = { ...(S.settings.keywordGroups || {}) }; if (list == null) delete next[k]; else next[k] = list; S.settings.keywordGroups = next; dbSet("config/settings", { ...S.settings }); render(); };
+  const nameIn = el("input", { class: "inp", id: "kwNewName", placeholder: "New group, e.g. Private CA", style: "max-width:220px" });
+  const aliasIn = el("input", { class: "inp", id: "kwNewAliases", placeholder: "Keywords, comma separated", style: "max-width:420px" });
+  const det = el("details", { class: "small", style: "color:var(--ink-2)" }, el("summary", { style: "cursor:pointer", text: "Keyword groups (" + Object.keys(groups).length + ") · what each search term also finds" }),
+    el("div", { class: "section", style: "gap:6px;margin-top:8px" },
+      Object.entries(groups).map(([k, arr]) => el("div", { class: "row", style: "flex-wrap:nowrap;align-items:flex-start" }, el("b", { style: "min-width:120px", text: k }),
+        el("input", { class: "inp", value: (arr || []).join(", "), "aria-label": "Keywords for " + k, onchange: (e) => save(k, e.target.value.split(",").map(x => x.trim()).filter(Boolean)) }),
+        custom[k] ? el("button", { class: "btn link small", type: "button", onclick: () => save(k, null) }, KEYWORD_GROUPS[k] ? "Reset" : "Remove") : null)),
+      el("div", { class: "row" }, nameIn, aliasIn, el("button", { class: "btn sm", type: "button", onclick: () => { const n = nameIn.value.trim(); if (!n) return; save(n, aliasIn.value.split(",").map(x => x.trim()).filter(Boolean)); } }, "Add group")),
+      el("span", { class: "muted", text: "Edits are shared with the whole team. Search syntax: words must all match (AND); OR between words matches either; -word excludes; \"quotes\" match an exact phrase; filters: motion:, region:, owner:, is: (verdict), score: (minimum), active:yes." })));
+  if (lsGet("kwOpen")) det.open = true;
+  det.addEventListener("toggle", () => lsSet("kwOpen", det.open));
+  return det;
+}
 function viewSequences() {
   const v = el("div", { class: "view" });
   const meta = S.seqMeta;
   v.append(head("Sequence performance", "Which sequences work", "Outreach engagement (from the latest sequence stats export) joined to the opportunities Salesforce credits to each sequence as last touch in the last 180 days."));
   if (!S.sf.seqRep && !S.seqStats.length) { v.append(sfBlock("seqRep", "sequence attribution")); return v; }
-  const f = seqFilter(); const a = seqAgg(f);
-  const setF = (patch) => { lsSet("seqFilter", { ...f, ...patch }); render(); };
-  const byMotion = {}; seqAgg({ ...f, motion: "All" }).list.forEach(x => { if (f.all || x.score != null) byMotion[x.motion] = (byMotion[x.motion] || 0) + 1; });
+  const f0 = seqFilter(); const query = lsGet("seqQuery") || ""; const Q = parseSeqQuery(query);
+  const qm = Q.filters.motion ? ["Outbound", "Inbound", "Unclassified"].find(mo => mo.toLowerCase().startsWith(Q.filters.motion.toLowerCase().slice(0, 2))) : null;
+  const f = qm ? { ...f0, motion: qm } : f0;
+  const a = seqAgg(f);
+  if (Q.active) { a.list = a.list.filter(x => seqMatches(x, Q)); a.totC = sum(a.list, x => x.created); a.totW = sum(a.list, x => x.won); a.teamWR = a.totC ? a.totW / a.totC : 0; }
+  const setF = (patch) => { lsSet("seqFilter", { ...f0, ...patch }); render(); };
+  const byMotion = {}; seqAgg({ ...f, motion: "All" }).list.forEach(x => { if ((f.all || x.score != null) && seqMatches(x, Q)) byMotion[x.motion] = (byMotion[x.motion] || 0) + 1; });
+  v.append(seqSearchBox(Q, query));
   v.append(el("div", { class: "row", style: "justify-content:space-between" },
     el("div", { class: "seg", role: "tablist", "aria-label": "Motion" }, ["Outbound", "Inbound", "Unclassified"].map(mo => el("button", { type: "button", role: "tab", "aria-selected": String(f.motion === mo), onclick: () => setF({ motion: mo }) }, mo, el("span", { class: "cnt", text: fmtN(byMotion[mo] || 0) })))),
     el("span", { class: "small muted", text: f.motion === "Unclassified" ? "Names with none of IB / Inbound / In / OB / Outbound / Out, and no Inbound or Outbound tag. Rename them to place them." : "Scores and verdicts compare " + f.motion.toLowerCase() + " sequences only. Classified by name: " + (f.motion === "Inbound" ? "IB, Inbound or In" : "OB, Outbound or Out") + "; the Outreach tag decides when the name has neither." })));
