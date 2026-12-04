@@ -248,6 +248,14 @@ button.qrow { cursor: pointer; } button.qrow:hover .q-name { color: var(--accent
 .q-name { font-weight: 600; white-space: nowrap; } .q-sub { color: var(--ink-3); font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-val { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; white-space: nowrap; }
 .q-val.muted { color: var(--ink-3); font-weight: 500; }
+.lrow { display: grid; grid-template-columns: 22px minmax(0, 1fr) 76px 64px 10px; gap: 8px; align-items: center; padding: 6px 0; border: 0; border-bottom: 1px solid var(--line); background: none; width: 100%; text-align: left; color: inherit; font-size: 13.5px; }
+button.lrow { cursor: pointer; } button.lrow:hover .q-name { color: var(--accent); }
+.lrow.lhead { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; padding-top: 2px; }
+.lrow.ltotal { border-bottom: 0; color: var(--ink-3); } .lrow.ltotal .q-name { color: var(--ink-2); }
+.lrow.me { background: var(--accent-soft); border-radius: 6px; }
+.l-rank { color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; }
+.l-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.l-val { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); text-align: right; }
 .task { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
 .task:last-child { border-bottom: 0; }
 .task input[type=checkbox] { margin-top: 3px; flex: none; }
@@ -2015,25 +2023,31 @@ function viewWeek() {
   if (r.role !== "guest") { v.append(el("div", { class: "wp-two" }, prioritiesPanel(), notesPanel())); v.append(nextStepsPanel(r, rows)); }
   return v;
 }
+function attain(x) { const q = x.Q.actual != null && x.Q.goal ? x.Q.actual / x.Q.goal : null, o = x.O.goal ? x.O.actual / x.O.goal : null; const parts = [q, o].filter(v => v != null); return parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 0; }
 function quotaPanel(rows, all, r, clk) {
-  const TQ = sumKpi(rows, "Q"), TO = sumKpi(rows, "O"); const team = { Q: sumKpi(all, "Q"), O: sumKpi(all, "O") };
-  const val = (x) => (x.actual == null ? "—" : fmtN(x.actual)) + " / " + fmtN(x.goal, x.goal % 1 ? 1 : 0);
-  const line = (x, key) => {
-    const k = x[key]; const clickable = can("manager") && r.role !== "sdr";
-    const kids = [el("i", { class: "sdot " + k.status.cls, title: k.status.label }), el("span", { class: "q-name", text: x.name }), el("span", { class: "q-sub", text: [x.cfg.segment, x.cfg.ramping ? "Ramping" : ""].filter(Boolean).join(" · ") }), el("span", { class: "q-val", text: val(k) })];
-    return clickable ? el("button", { type: "button", class: "qrow", onclick: () => { setScope("rep:" + x.name); location.hash = "reps"; } }, kids) : el("div", { class: "qrow" }, kids);
+  const TQ = sumKpi(rows, "Q"), TO = sumKpi(rows, "O");
+  const v = (k) => (k.actual == null ? "—" : fmtN(k.actual)) + "/" + fmtN(k.goal, k.goal % 1 ? 1 : 0);
+  const ranked = all.slice().sort((a, b) => attain(b) - attain(a));
+  const rankOfRep = (n) => ranked.findIndex(x => K(x.name) === K(n)) + 1;
+  const hdr = el("div", { class: "lrow lhead" }, el("span", { text: "#" }), el("span", { text: "Rep" }), el("span", { class: "num", text: "Qualified" }), el("span", { class: "num", text: "Opps" }), el("span"));
+  const line = (x, n, me) => {
+    const kids = [el("span", { class: "l-rank", text: String(n) }), el("span", { class: "l-name" }, el("span", { class: "q-name", text: x.name + (me ? " (you)" : "") }), el("span", { class: "q-sub", text: " " + [x.cfg.segment, x.cfg.ramping ? "Ramping" : ""].filter(Boolean).join(" · ") })), el("span", { class: "num l-val", text: v(x.Q) }), el("span", { class: "num l-val", text: v(x.O) }), el("i", { class: "sdot " + x.worst.cls, title: x.worst.label })];
+    return can("manager") && r.role !== "sdr" ? el("button", { type: "button", class: "lrow" + (me ? " me" : ""), onclick: () => { setScope("rep:" + x.name); location.hash = "reps"; } }, kids) : el("div", { class: "lrow" + (me ? " me" : "") }, kids);
   };
-  const teamLine = (label, k) => el("div", { class: "qrow" }, el("i", { class: "sdot " + k.status.cls }), el("span", { class: "q-name", text: label }), el("span", { class: "q-sub", text: k.pace != null ? fmtPct(k.pace) + " of pace" : "" }), el("span", { class: "q-val muted", text: val(k) }));
-  const sorted = (key) => rows.slice().sort((a, b) => (a[key].pace ?? -1) - (b[key].pace ?? -1));
-  const sec = (label, key, T) => el("div", { class: "section", style: "gap:0" }, el("div", { class: "sub-label", text: label + " · " + (T.actual == null ? "no data" : fmtPct(T.goal ? T.actual / T.goal : null) + " of quota") }),
-    r.role === "sdr" ? [rows[0] ? line(rows[0], key) : null, teamLine("Team", team[key])] : sorted(key).map(x => line(x, key)));
-  const need = (T, what) => T.actual == null ? null : T.remaining > 0 ? fmtN(T.remaining) + " " + what + " to go · " + fmtN(clk.left ? T.remaining / clk.left : T.remaining, 1) + "/day" : what + " quota met";
+  let body;
+  if (r.role === "sdr") {
+    const meRow = rows[0]; const n = meRow ? rankOfRep(meRow.name) : 0;
+    const above = n > 1 ? ranked[n - 2] : null;
+    body = [hdr, above ? line(above, n - 1) : null, meRow ? line(meRow, n, true) : null, el("div", { class: "lrow ltotal" }, el("span"), el("span", { class: "q-name", text: "Team" }), el("span", { class: "num l-val", text: v(sumKpi(all, "Q")) }), el("span", { class: "num l-val", text: v(sumKpi(all, "O")) }), el("span"))];
+  } else {
+    const list = rows.slice().sort((a, b) => attain(b) - attain(a));
+    body = [hdr, ...list.map((x, i) => line(x, i + 1)), el("div", { class: "lrow ltotal" }, el("span"), el("span", { class: "q-name", text: scopeParts().k === "all" ? "Team" : scopeTitle("Team") }), el("span", { class: "num l-val", text: v(TQ) }), el("span", { class: "num l-val", text: v(TO) }), el("i", { class: "sdot " + worstStatus(TQ.status, TO.status).cls })) ];
+  }
+  const meta = r.role === "sdr" && rows[0] ? "#" + rankOfRep(rows[0].name) + " of " + ranked.length : fmtN(clk.left, 0) + " business days left";
   return el("div", { class: "pn" },
-    el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: periodShort() + " SDR call" }), el("span", { class: "pn-meta" }, el("b", { text: TQ.actual == null ? "—" : fmtPct(TQ.goal ? TQ.actual / TQ.goal : null) }), " qualified · ", el("b", { text: fmtPct(TO.goal ? TO.actual / TO.goal : null) }), " opps")),
-    sec("Qualified meetings", "Q", TQ),
-    !hasMeetingData() ? el("span", { class: "small muted", text: "No meeting data yet. " }, can("manager") ? el("a", { href: "#sources", class: "btn link small" }, "Import meetings") : null) : null,
-    sec("Opportunities", "O", TO),
-    el("div", { class: "small muted", style: "margin-top:8px", text: ["Business day " + fmtN(clk.done, 1) + " of " + clk.total, need(TQ, "qualified"), need(TO, "opps")].filter(Boolean).join(" · ") }),
+    el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: periodShort() + " Leaderboard" }), el("span", { class: "pn-meta", text: meta })),
+    body,
+    !hasMeetingData() ? el("span", { class: "small muted", style: "margin-top:6px" }, "Qualified meetings need meeting data. ", can("manager") ? el("a", { href: "#sources", class: "btn link small" }, "Import meetings") : null) : null,
     !S.sf.repDaily ? sfBlock("repDaily", "opportunities") : null);
 }
 const weekIso = () => iso(weekStart(today0()));
@@ -2097,12 +2111,14 @@ function nextStepsPanel(r, rows) {
   const myOpen = S.tasks.filter(t => !t.done && K(t.owner || "") === K(owner) && !t.due);
   const myGen = r.role === "sdr" ? genActions(r.name) : (scopeParts().k === "rep" ? genActions(scopeParts().v) : []);
   const left = el("div", { class: "section", style: "gap:0" }, el("div", { class: "sub-label", text: owner === r.name ? "My actions" : owner + "'s actions" }),
-    myOpen.length || myGen.length ? [...myOpen.map(taskRow), ...myGen.slice(0, 12).map(actionRow)] : el("span", { class: "small muted", text: "Nothing open. Add tasks above, or they appear here from the data (unconverted qualified meetings, fresh replies, stalled opps, untouched leads)." }));
+    myOpen.length || myGen.length ? [...myOpen.map(taskRow), ...myGen.slice(0, 6).map(actionRow), myGen.length > 6 ? el("span", { class: "small muted", style: "padding-top:6px", text: "+" + (myGen.length - 6) + " more on Power Hour, Meetings and At-Risk" }) : null] : el("span", { class: "small muted", text: "Nothing open. Add tasks above, or they appear here from the data (unconverted qualified meetings, fresh replies, stalled opps, untouched leads)." }));
   let right = null;
   if (can("manager") && scopeParts().k !== "rep") {
-    const groups = rows.map(x => ({ x, acts: genActions(x.name) })).filter(g => g.acts.length).sort((a, b) => b.acts.length - a.acts.length);
+    const allGroups = rows.map(x => ({ x, acts: genActions(x.name) })).filter(g => g.acts.length).sort((a, b) => b.acts.length - a.acts.length);
+    const showAll = !!lsGet("wpAllActs"); const groups = showAll ? allGroups : allGroups.slice(0, 5);
     right = el("div", { class: "section", style: "gap:0" }, el("div", { class: "sub-label", text: "Rep actions" }),
-      groups.length ? groups.map(g => el("div", { class: "section", style: "gap:0;margin-top:6px" }, el("button", { type: "button", class: "btn link small", style: "justify-content:flex-start;font-weight:700", onclick: () => setScope("rep:" + g.x.name) }, el("i", { class: "sdot " + g.x.worst.cls }), " " + g.x.name + " · " + g.acts.length), g.acts.slice(0, 4).map(actionRow), g.acts.length > 4 ? el("button", { type: "button", class: "btn link small", onclick: () => setScope("rep:" + g.x.name) }, "+" + (g.acts.length - 4) + " more") : null)) : el("span", { class: "small muted", text: "No rep actions right now. They come from imported meetings and leads plus live Salesforce opportunities." }));
+      groups.length ? groups.map(g => el("div", { class: "section", style: "gap:0;margin-top:6px" }, el("button", { type: "button", class: "btn link small", style: "justify-content:flex-start;font-weight:700", onclick: () => setScope("rep:" + g.x.name) }, el("i", { class: "sdot " + g.x.worst.cls }), " " + g.x.name + " · " + g.acts.length), g.acts.slice(0, 3).map(actionRow), g.acts.length > 3 ? el("button", { type: "button", class: "btn link small", onclick: () => setScope("rep:" + g.x.name) }, "+" + (g.acts.length - 3) + " more for " + g.x.name.split(" ")[0]) : null)) : el("span", { class: "small muted", text: "No rep actions right now. They come from imported meetings and leads plus live Salesforce opportunities." }),
+      allGroups.length > 5 ? el("button", { type: "button", class: "btn link small", style: "margin-top:6px", onclick: () => { lsSet("wpAllActs", !showAll); render(); } }, showAll ? "Show top 5 reps" : "Show all " + allGroups.length + " reps") : null);
   }
   return el("div", { class: "pn" }, el("div", { class: "pn-head" }, el("span", { class: "sec-label", text: "Critical next steps" }), el("span", { class: "pn-meta", text: "Check one off to hide it for a week" })), el("div", { class: right ? "wp-two" : "" }, left, right));
 }
